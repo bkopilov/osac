@@ -96,6 +96,12 @@
     vn_route_target_imports: "{{ (netris_vpc.routeTargets | default({})).import | default([]) }}"
     vn_route_target_exports: "{{ (netris_vpc.routeTargets | default({})).export | default([]) }}"
 
+
+- name: Export the Netris L3 VNI
+  ansible.builtin.set_fact:
+    vn_l3_vni: "{{ netris_vpc.vni | string | trim | int }}"
+  when: netris_require_nico_route_targets | bool
+
 - name: Validate the Netris VPC route-targets
   ansible.builtin.assert:
     that:
@@ -110,10 +116,6 @@
       {{ vn_route_target_exports | map(attribute='value') | list | default([]) }} exports.
   when: netris_require_nico_route_targets | bool
 
-- name: Export the Netris L3 VNI
-  ansible.builtin.set_fact:
-    vn_l3_vni: "{{ netris_vpc.vni | string | trim | int }}"
-
 - name: Export the validated Netris route-target
   ansible.builtin.set_fact:
     vn_route_target: "0:{{ vn_l3_vni }}"
@@ -121,9 +123,9 @@
 
 - name: Export VirtualNetwork VPC ID
   ansible.builtin.set_stats:
-    data:
-      vpc_id: "{{ vpc_id | int }}"
-      l3_vni: "{{ vn_l3_vni | string }}"
-      route_target: "{{ vn_route_target | default('') }}"
+    data: >-
+      {{ dict(vpc_id=(vpc_id | int), route_target=(vn_route_target | default('')))
+         | combine(dict(l3_vni=(vn_l3_vni | string))
+                   if netris_require_nico_route_targets | bool else dict()) }}
     per_host: false
     aggregate: false

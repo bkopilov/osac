@@ -96,10 +96,11 @@ class FakeClient:
             self.vpc = {
                 **body,
                 "vni": body.get("vni", 8192),
-                "routingProfileOverrides": body.get("routingProfileOverrides", {
-                    "routeTargetImports": [{"asn": 0, "vni": 8192}],
-                    "routeTargetsOnExports": [{"asn": 0, "vni": 8192}],
-                }),
+                "routingProfileOverrides": (
+                    {field: [{**entry, "vniSelf": False} for entry in entries]
+                     for field, entries in body["routingProfileOverrides"].items()}
+                    if body.get("routingProfileOverrides") is not None else None
+                ),
                 "tenantId": "nico-tenant-id",
                 "status": "Ready",
             }
@@ -214,7 +215,9 @@ def test_creates_exact_prefix_once_and_reuses_it():
     assert [path for path, _ in client.posts] == ["vpc", "vpc-prefix"]
     assert client.posts[0][1]["networkVirtualizationType"] == "FNN"
     assert client.posts[0][1]["labels"] == {
-        "osacTenant": "tenant1", "osacVirtualNetworkId": client.params["osac_virtual_network_id"]}
+        "osacTenant": "tenant1",
+        "osacVirtualNetworkId": client.params["osac_virtual_network_id"],
+        "osacVpcOwner": "virtualNetwork"}
     assert client.posts[1][1] == {
         "name": "osac-" + client.params["osac_subnet_id"],
         "vpcId": client.vpc["id"], "ipBlockId": "tenant-block-id", "prefix": "10.182.1.16/28"}
@@ -225,7 +228,8 @@ def test_explicit_l3_vni_uses_the_nico_vpc_contract():
 
     client = FakeClient(params())
 
-    vpc = fnn.ensure_vpc(client, create=True, l3_vni=8192)
+    vpc = fnn.ensure_vpc(client, create=True, l3_vni=8192,
+                         enforce_route_targets=True, vpc_owner="subnet")
 
     assert vpc["l3Vni"] == 8192
     assert vpc["routeTarget"] == "0:8192"
@@ -234,6 +238,15 @@ def test_explicit_l3_vni_uses_the_nico_vpc_contract():
         "routeTargetImports": [{"asn": 0, "vni": 8192}],
         "routeTargetsOnExports": [{"asn": 0, "vni": 8192}],
     }
+    assert client.vpc["routingProfileOverrides"] == {
+        "routeTargetImports": [{"asn": 0, "vni": 8192, "vniSelf": False}],
+        "routeTargetsOnExports": [{"asn": 0, "vni": 8192, "vniSelf": False}],
+    }
+
+    client.vpc["routingProfileOverrides"]["routeTargetImports"][0]["vniSelf"] = True
+    with pytest.raises(nico.NicoError, match="routeTargetImports does not match"):
+        fnn.ensure_vpc(client, create=False, l3_vni=8192,
+                       enforce_route_targets=True, vpc_owner="subnet")
 
 
 def test_nico_only_vpc_does_not_require_routing_profile_overrides():
@@ -248,6 +261,17 @@ def test_nico_only_vpc_does_not_require_routing_profile_overrides():
 
     assert result["l3Vni"] == vpc["l3Vni"]
     assert result["routeTarget"] == f"0:{vpc['l3Vni']}"
+
+
+def test_nico_only_subnet_accepts_a_parent_vni_without_overrides():
+    client = FakeClient(params())
+    parent = manager().reconcile(client, "VirtualNetwork", "present", {})
+
+    subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
+
+    assert subnet["l3Vni"] == parent["l3Vni"]
+    assert subnet["routeTarget"] == parent["routeTarget"]
+    assert client.vpc["routingProfileOverrides"] is None
 
 
 def test_subnet_outside_its_virtual_network_is_rejected_before_any_create():
@@ -269,6 +293,24 @@ def test_subnet_overlap_rejects_an_older_peer_before_prefix_create():
         manager().reconcile(client, "Subnet", "present", {}, vpc, peer_subnets=[older])
 
     assert [path for path, _ in client.posts] == ["vpc"]
+
+
+def test_netris_owned_failed_subnet_removes_an_empty_vpc():
+    client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    older = peer("older", "10.182.1.16/29", "2026-12-10T09:00:00Z")
+    older["spec"]["virtualNetwork"] = client.params["osac_virtual_network_id"]
+
+    with pytest.raises(nico.NicoError, match="Subnet CIDR overlaps an existing Subnet"):
+        manager().reconcile(client, "Subnet", "present", {}, parent, peer_subnets=[older])
+
+    assert client.vpc is None
+    assert client.deletes == ["vpc"]
 
 
 @pytest.mark.parametrize(
@@ -390,8 +432,8 @@ def test_fabric_manager_owns_each_resource_lifecycle():
         fnn.reconcile(client, "Subnet", "absent", dict(subnet, siteId="another-site"), vpc)
     # The parent can be gone on delete; the saved block still proves ownership.
     fnn.reconcile(client, "Subnet", "absent", subnet, {})
-    assert client.vpc is None
-    assert client.deletes == ["vpc-prefix", "vpc"]
+    assert client.vpc is not None
+    assert client.deletes == ["vpc-prefix"]
     assert set(client.blocks) == {"site-fabric-root", "tenant-block-id"}
 
 
@@ -415,13 +457,29 @@ def test_deleting_one_of_multiple_prefixes_keeps_the_vpc():
 
 def test_deleting_the_last_prefix_removes_the_vpc():
     client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
+
+    manager().reconcile(client, "Subnet", "absent", subnet, parent)
+
+    assert client.vpc is None
+    assert client.deletes == ["vpc-prefix", "vpc"]
+
+
+def test_deleting_the_last_nico_only_prefix_keeps_the_parent_owned_vpc():
+    client = FakeClient(params())
     vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
     subnet = manager().reconcile(client, "Subnet", "present", {}, vpc)
 
     manager().reconcile(client, "Subnet", "absent", subnet, vpc)
 
-    assert client.vpc is None
-    assert client.deletes == ["vpc-prefix", "vpc"]
+    assert client.vpc is not None
+    assert client.deletes == ["vpc-prefix"]
 
 
 def test_virtual_network_from_an_earlier_release_can_be_deleted():

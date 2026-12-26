@@ -260,15 +260,27 @@ def expected_routing_profile_overrides(l3_vni):
     }
 
 
+def routing_profile_entries_match(entries, l3_vni):
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        return False
+    entry = entries[0]
+    return (entry.get("asn") == 0 and entry.get("vni") == l3_vni and
+            entry.get("vniSelf") is not True)
+
+
 def validate_route_target(value, l3_vni):
     return value == f"0:{l3_vni}"
 
 
-def ensure_vpc(client, *, create, l3_vni=None):
+def ensure_vpc(client, *, create, l3_vni=None, enforce_route_targets=False, vpc_owner="virtualNetwork"):
     p = client.params
     vpc_id = _stable_vpc_id(p["osac_tenant_id"], p["osac_virtual_network_id"], p["site_id"])
     vpc_name = "osac-" + p["osac_virtual_network_id"]
-    labels = {"osacTenant": p["osac_tenant_id"], "osacVirtualNetworkId": p["osac_virtual_network_id"]}
+    labels = {
+        "osacTenant": p["osac_tenant_id"],
+        "osacVirtualNetworkId": p["osac_virtual_network_id"],
+        "osacVpcOwner": vpc_owner,
+    }
     expected_l3_vni = normalize_l3_vni(l3_vni)
     if l3_vni is not None and expected_l3_vni is None:
         raise NicoError("the parent VirtualNetwork L3 VNI is missing or invalid")
@@ -279,6 +291,9 @@ def ensure_vpc(client, *, create, l3_vni=None):
                 "routingProfile": p["routing_profile"]}
         if expected_l3_vni:
             body["vni"] = expected_l3_vni
+        if enforce_route_targets:
+            if expected_l3_vni is None:
+                raise NicoError("the parent VirtualNetwork L3 VNI is required for NICo route-target enforcement")
             body["routingProfileOverrides"] = expected_routing_profile_overrides(expected_l3_vni)
         try:
             client.request("tenant", "POST", "vpc", body)
@@ -301,18 +316,18 @@ def ensure_vpc(client, *, create, l3_vni=None):
         raise NicoError("NICo VPC has no usable L3 VNI")
     if expected_l3_vni is not None and actual_l3_vni != expected_l3_vni:
         raise NicoError("NICo VPC L3 VNI differs from the parent VirtualNetwork")
-    actual_overrides = vpc.get("routingProfileOverrides")
-    if expected_l3_vni is not None:
+    if enforce_route_targets:
         expected_overrides = expected_routing_profile_overrides(actual_l3_vni)
+        actual_overrides = vpc.get("routingProfileOverrides")
         if not isinstance(actual_overrides, dict):
             raise NicoError("NICo VPC is missing routingProfileOverrides")
-        for field, expected in expected_overrides.items():
-            if actual_overrides.get(field) != expected:
+        for field in expected_overrides:
+            if not routing_profile_entries_match(actual_overrides.get(field), actual_l3_vni):
                 raise NicoError(f"NICo VPC {field} does not match route-target 0:{actual_l3_vni}")
 
     return dict(vpc, l3Vni=actual_l3_vni,
                 routeTarget=f"0:{actual_l3_vni}",
-                routingProfileOverrides=actual_overrides)
+                routingProfileOverrides=vpc.get("routingProfileOverrides"))
 
 
 def validate_subnet_block(client, ip_block_id, vn_cidr):

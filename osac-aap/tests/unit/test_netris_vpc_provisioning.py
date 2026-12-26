@@ -61,15 +61,26 @@ def test_virtual_network_exports_vpc_id_and_l3_vni_as_aap_job_artifacts() -> Non
 
     assert vpc_create_index < vpc_validation_index < ipam_create_index < export_index
     assert export_index == len(tasks) - 1
-    assert tasks[export_index]["ansible.builtin.set_stats"] == {
-        "data": {
-            "vpc_id": "{{ vpc_id | int }}",
-            "l3_vni": "{{ vn_l3_vni | string }}",
-            "route_target": "{{ vn_route_target | default('') }}",
-        },
-        "per_host": False,
-        "aggregate": False,
-    }
+    export = tasks[export_index]["ansible.builtin.set_stats"]
+    expected_data = (
+        "{{ dict(vpc_id=(vpc_id | int), route_target=(vn_route_target | default(''))) | combine("
+        "dict(l3_vni=(vn_l3_vni | string)) if netris_require_nico_route_targets | bool else dict()) }}"
+    )
+    assert " ".join(export["data"].split()) == " ".join(expected_data.split())
+    assert export["per_host"] is False
+    assert export["aggregate"] is False
+
+
+def test_netris_l3_vni_is_exported_before_route_target_validation() -> None:
+    tasks = _virtual_network_tasks()
+    task_names = [task.get("name") for task in tasks]
+    l3_vni_index = task_names.index("Export the Netris L3 VNI")
+    route_target_index = task_names.index("Validate the Netris VPC route-targets")
+
+    assert l3_vni_index < route_target_index
+    assert tasks[l3_vni_index]["ansible.builtin.set_fact"]["vn_l3_vni"] == \
+        "{{ netris_vpc.vni | string | trim | int }}"
+    assert tasks[l3_vni_index]["when"] == "netris_require_nico_route_targets | bool"
 
 
 def test_vpc_artifacts_replace_previous_values_and_use_the_expected_types(tmp_path: Path) -> None:
@@ -77,8 +88,15 @@ def test_vpc_artifacts_replace_previous_values_and_use_the_expected_types(tmp_pa
     assert ansible_playbook is not None, "ansible-playbook must be installed in the AAP dev environment"
 
     export_task = next(task for task in _virtual_network_tasks() if task.get("name") == "Export VirtualNetwork VPC ID")
-    first_export = {**export_task, "vars": {"vpc_id": 7, "vn_l3_vni": 100}}
-    final_export = {**export_task, "vars": {"vpc_id": "19", "vn_l3_vni": "8192"}, "register": "export_result"}
+    first_export = {**export_task, "vars": {
+        "vpc_id": 7, "vn_l3_vni": 100, "netris_require_nico_route_targets": True,
+    }}
+    final_export = {**export_task, "vars": {
+        "vpc_id": "19", "vn_l3_vni": "8192", "netris_require_nico_route_targets": True,
+    }, "register": "export_result"}
+    netris_only_export = {**export_task, "vars": {
+        "vpc_id": "19", "vn_l3_vni": "8192", "netris_require_nico_route_targets": False,
+    }, "register": "netris_only_result"}
     playbook = tmp_path / "export_vpc_id.yaml"
     ansible_config = tmp_path / "ansible.cfg"
     ansible_home = tmp_path / "ansible-home"
@@ -98,6 +116,7 @@ def test_vpc_artifacts_replace_previous_values_and_use_the_expected_types(tmp_pa
                     "tasks": [
                         first_export,
                         final_export,
+                        netris_only_export,
                         {
                             "name": "Check the exported VPC ID",
                             "ansible.builtin.assert": {
@@ -105,6 +124,8 @@ def test_vpc_artifacts_replace_previous_values_and_use_the_expected_types(tmp_pa
                                     "export_result.ansible_stats.data.vpc_id == 19",
                                     "export_result.ansible_stats.data.vpc_id is integer",
                                     "export_result.ansible_stats.data.l3_vni == '8192'",
+                                    "'l3_vni' not in netris_only_result.ansible_stats.data",
+                                    "netris_only_result.ansible_stats.data.vpc_id == 19",
                                 ]
                             },
                         },

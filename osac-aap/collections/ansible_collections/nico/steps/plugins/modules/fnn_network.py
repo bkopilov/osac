@@ -106,13 +106,29 @@ def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=
             raise NicoError("parent VirtualNetwork has no observed CIDR")
         if parent.get("routeTarget") and not validate_route_target(parent["routeTarget"], parent.get("l3Vni")):
             raise NicoError("parent VirtualNetwork route-target does not match its L3 VNI")
-        vpc = ensure_vpc(client, create=True, l3_vni=parent.get("l3Vni"))
-        identity.update(l3Vni=vpc["l3Vni"], routeTarget=vpc["routeTarget"])
-        subnet = validate_subnet_block(client, identity["ipBlockId"], parent["observedCidr"])
-        check_subnet_overlap(subnet, p["osac_resource_uid"], p["osac_resource_created"], peer_subnets or [])
-        identity["vpcPrefixId"] = ensure_prefix(client, vpc_id, identity["ipBlockId"], subnet,
-                                                saved.get("vpcPrefixId"))
-        return identity
+        netris_owned = bool(parent.get("netrisOwned"))
+        try:
+            vpc = ensure_vpc(
+                client,
+                create=True,
+                l3_vni=parent.get("l3Vni"),
+                enforce_route_targets=netris_owned,
+                vpc_owner="subnet" if netris_owned else "virtualNetwork",
+            )
+            identity.update(l3Vni=vpc["l3Vni"], routeTarget=vpc["routeTarget"])
+            subnet = validate_subnet_block(client, identity["ipBlockId"], parent["observedCidr"])
+            check_subnet_overlap(subnet, p["osac_resource_uid"], p["osac_resource_created"], peer_subnets or [])
+            identity["vpcPrefixId"] = ensure_prefix(client, vpc_id, identity["ipBlockId"], subnet,
+                                                    saved.get("vpcPrefixId"))
+            return identity
+        except NicoError:
+            try:
+                if netris_owned and not _list(client, "tenant", "vpc-prefix", vpcId=vpc_id):
+                    vpc_path = "vpc/" + vpc_id
+                    remove(client, vpc_path, get_or_none(client, "tenant", vpc_path))
+            except NicoError:
+                pass
+            raise
 
     if state == "present" and kind == "VirtualNetwork":
         network = validate_vn_cidr(p["osac_virtual_network_cidr"], p["tenant_supernet"])
@@ -152,7 +168,12 @@ def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=
             raise NicoError("refusing to remove a prefix with different ownership or CIDR")
         remove(client, path, prefix)
         if vpc is not None and not _list(client, "tenant", "vpc-prefix", vpcId=vpc_id):
-            remove(client, vpc_path, vpc)
+            parent_owns_vpc = "netrisOwned" not in parent and \
+                (vpc.get("labels") or {}).get("osacVpcOwner") == "virtualNetwork"
+            if "netrisOwned" in parent:
+                parent_owns_vpc = not bool(parent["netrisOwned"])
+            if not parent_owns_vpc:
+                remove(client, vpc_path, vpc)
     return {}
 
 

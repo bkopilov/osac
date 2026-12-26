@@ -68,8 +68,6 @@
     api_version: osac.openshift.io/v1alpha1
     kind: Subnet
     namespace: "{{ nico_resource.metadata.namespace }}"
-    label_selectors:
-      - "osac.openshift.io/virtualnetwork-uuid={{ nico_live.resources[0].spec.virtualNetwork }}"
   register: nico_peer_subnets
   when:
     - nico_kind == 'Subnet'
@@ -99,9 +97,15 @@
       {{ dict(observedCidr=nico_parent.resources[0].spec.ipv4Cidr,
               l3Vni=(nico_parent.resources[0].status.l3Vni | default(0) | int),
               routeTarget=nico_parent.resources[0].status.routeTarget | default(''))
+              | combine(dict(netrisOwned=(
+                  nico_parent.resources[0].metadata.annotations.get('osac.openshift.io/implementation-strategy', '')
+                  == 'netris')))
          if nico_parent.resources | default([]) | length == 1 else {} }}
     peer_networks: "{{ nico_peers.resources | default([]) }}"
-    peer_subnets: "{{ nico_peer_subnets.resources | default([]) }}"
+    peer_subnets: >-
+      {{ nico_peer_subnets.resources | default([])
+         | selectattr('spec.virtualNetwork', 'equalto', nico_live.resources[0].spec.virtualNetwork)
+         | list }}
   register: nico_result
   when: nico_state == 'present' or 'osac.openshift.io/nico-provider-scope' in nico_live.resources[0].metadata.annotations
 

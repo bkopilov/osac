@@ -293,11 +293,12 @@ atomically during creation. Immutable after creation.
 const networkAttachmentFlagHelp = `
 _SPEC_ - Per-NIC network attachment. The value can be a plain subnet ID, or a
 comma-separated specification in the format
-{{ bt }}subnet=ID[,interface=NAME][,device=DPU-ID][,device-instance=INDEX][,primary][,security-groups=ID,ID...]{{ bt }}.
+{{ bt }}subnet=ID[,interface=NAME][,device=NICo-device-model][,device-instance=INDEX][,primary][,security-groups=ID,ID...]{{ bt }}.
 The {{ bt }}interface{{ bt }} field maps a physical NIC from the bare metal
 instance type. The {{ bt }}device{{ bt }} and {{ bt }}device-instance{{ bt }}
-fields pin a NICo FNN attachment to a DPU. The {{ bt }}primary{{ bt }} keyword
-(bare, no value) designates the default gateway.
+fields pin a NICo FNN attachment to a NICo device model and instance. The
+{{ bt }}device{{ bt }} value is not an OSAC DPU ID. The {{ bt }}primary{{ bt }}
+keyword (bare, no value) designates the default gateway.
 `
 
 const setFlagHelp = `
