@@ -386,6 +386,7 @@ facade vs low-level surface mismatches).
 {{- if $netExpertNetworkClass -}}
 {{- $networkClass = .Values.networkClass | default dict -}}
 {{- end }}
+{{- $fnnMember := $networkClass.fnnMember | default "" -}}
 {{- $fabricManager := $networkClass.fabricManager | default "" -}}
 {{- $k8sManager := $networkClass.k8sManager | default "" -}}
 {{- if $networkClass.enabled -}}
@@ -398,6 +399,7 @@ facade vs low-level surface mismatches).
 {{- $nm := .Values.operator.networkManagers | default dict -}}
 {{- $networkManagersEnabled := $nm.enabled | default false -}}
 {{- $fabricManagers := $nm.fabricManagers | default dict -}}
+{{- $fnnMembers := $nm.fnnMembers | default dict -}}
 {{- $k8sManagers := $nm.k8sManagers | default dict -}}
 {{- if and (not $netExpertNetworkManagers) (or $netrisEnabled $agentlessEnabled $cudnEnabled (eq $networking.fabricManager "nico")) (not $networkManagersEnabled) }}
   {{- fail "global.networking requires operator.networkManagers.enabled=true" }}
@@ -485,4 +487,10 @@ facade vs low-level surface mismatches).
 {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$" ($syncInterval | toString)) }}
   {{- fail (printf "operator.networkManagers.capabilitiesSyncInterval must be a valid Go duration (got %q)" $syncInterval) }}
 {{- end }}
+{{- if and $networkClass.enabled $fnnMember -}}
+{{- $mgr := index $fnnMembers $fnnMember | default dict -}}
+{{- if not ($mgr.enabled | default false) -}}
+  {{- fail (printf "networkClass.fnnMember=%q requires operator.networkManagers.fnnMembers.%s.enabled=true" $fnnMember $fnnMember) }}
+{{- end -}}
+{{- end -}}
 {{- end -}}

@@ -54,6 +54,34 @@ spec:
           spec:
             description: spec defines the desired state of Subnet
             properties:
+              consumer:
+                description: |-
+                  Consumer selects the manager that realizes this CIDR. Empty keeps the
+                  parent NetworkClass's default Subnet dispatch. Currently "nico" is
+                  supported and selects the NetworkClass's configured FNN member.
+                enum:
+                - ""
+                - nico
+                type: string
+                x-kubernetes-validations:
+                - message: consumer is immutable
+                  rule: self == oldSelf
+              deviceInstance:
+                description: DeviceInstance is the zero-based NICo DPU instance on
+                  a multi-DPU host.
+                format: int32
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: deviceInstance is immutable
+                  rule: self == oldSelf
+              dpu:
+                description: DPU is the NICo device that owns this prefix. Empty lets
+                  NICo select a DPU.
+                type: string
+                x-kubernetes-validations:
+                - message: dpu is immutable
+                  rule: self == oldSelf
               ipv4Cidr:
                 description: IPv4CIDR is the required canonical IPv4 CIDR block for
                   this subnet.
@@ -162,7 +190,12 @@ spec:
                 properties:
                   ipBlockId:
                     type: string
+                  l3Vni:
+                    format: int32
+                    type: integer
                   observedCidr:
+                    type: string
+                  routeTarget:
                     type: string
                   siteId:
                     type: string

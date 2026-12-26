@@ -131,7 +131,7 @@ var _ = Describe("IPv4-only networking CRD contracts", func() {
 		}
 	})
 
-	It("does not persist fabric VNIs in resource status", func() {
+	It("persists shared VirtualNetwork identity but not Subnet L2 VNIs", func() {
 		virtualNetwork := &unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "osac.openshift.io/v1alpha1",
 			"kind":       "VirtualNetwork",
@@ -142,15 +142,23 @@ var _ = Describe("IPv4-only networking CRD contracts", func() {
 		Expect(k8sClient.Create(ctx, virtualNetwork)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, virtualNetwork) })
 
-		virtualNetwork.Object["status"] = map[string]interface{}{"l3Vni": int64(16777215)}
+		virtualNetwork.Object["status"] = map[string]interface{}{
+			"l3Vni":       int64(16777215),
+			"routeTarget": "0:16777215",
+		}
 		Expect(k8sClient.Status().Update(ctx, virtualNetwork)).To(Succeed())
 
 		storedVirtualNetwork := &unstructured.Unstructured{}
 		storedVirtualNetwork.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("VirtualNetwork"))
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(virtualNetwork), storedVirtualNetwork)).To(Succeed())
-		_, found, err := unstructured.NestedFieldNoCopy(storedVirtualNetwork.Object, "status", "l3Vni")
+		storedVNI, found, err := unstructured.NestedInt64(storedVirtualNetwork.Object, "status", "l3Vni")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(found).To(BeFalse())
+		Expect(found).To(BeTrue())
+		Expect(storedVNI).To(Equal(int64(16777215)))
+		storedRouteTarget, found, err := unstructured.NestedString(storedVirtualNetwork.Object, "status", "routeTarget")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(storedRouteTarget).To(Equal("0:16777215"))
 
 		subnet := &unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "osac.openshift.io/v1alpha1",

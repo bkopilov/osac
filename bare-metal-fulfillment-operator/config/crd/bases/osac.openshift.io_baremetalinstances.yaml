@@ -96,6 +96,23 @@ spec:
                     BareMetalNetworkAttachment defines one NIC: a Subnet reference, optional SecurityGroup
                     references, a physical interface binding, and primary gateway designation.
                   properties:
+                    device:
+                      description: |-
+                        Device is the NICo DPU that must program this attachment. The referenced
+                        Subnet may pin the same DPU; if both are set they must match.
+                      type: string
+                      x-kubernetes-validations:
+                      - message: device is immutable
+                        rule: self == oldSelf
+                    deviceInstance:
+                      description: DeviceInstance is the zero-based NICo DPU instance
+                        on a multi-DPU host.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                      x-kubernetes-validations:
+                      - message: deviceInstance is immutable
+                        rule: self == oldSelf
                     interface:
                       description: |-
                         Interface is the physical network port name bound to this attachment.

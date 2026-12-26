@@ -164,13 +164,26 @@ spec:
                 description: DesiredConfigVersion is a hash of the spec, used to detect
                   spec changes and control retry behavior.
                 type: string
+              l3Vni:
+                description: |-
+                  L3VNI is the numeric L3 VNI allocated by the fabric manager. NICo FNN
+                  reuses this VNI for the tenant VPC and derives import/export RT 0:<VNI>.
+                format: int32
+                maximum: 16777215
+                minimum: 1
+                type: integer
               nico:
                 description: Nico records the site and provider identities confirmed
                   by the FNN fabric manager.
                 properties:
                   ipBlockId:
                     type: string
+                  l3Vni:
+                    format: int32
+                    type: integer
                   observedCidr:
+                    type: string
+                  routeTarget:
                     type: string
                   siteId:
                     type: string
@@ -262,6 +275,10 @@ spec:
                   - type
                   type: object
                 type: array
+              routeTarget:
+                description: RouteTarget is the shared import/export route-target
+                  for the L3 VNI.
+                type: string
             type: object
         required:
         - spec

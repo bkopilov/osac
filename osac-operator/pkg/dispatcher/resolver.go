@@ -45,6 +45,7 @@ type ResolvedManagers struct {
 	// K8sManager is the validated k8s manager, or nil when the NetworkClass
 	// does not specify one (regions without VM workloads).
 	K8sManager *networkmanager.Manager
+	FNNMember  *networkmanager.Manager
 }
 
 // NetworkClassManagers holds the raw fabric/k8s manager name fields read from a
@@ -58,6 +59,7 @@ type NetworkClassManagers struct {
 	// K8sManager is the configured k8s manager name, or "" if the NetworkClass
 	// does not specify one (regions without VM workloads).
 	K8sManager string
+	FNNMember  string
 }
 
 // NetworkClassClient fetches the manager names configured on a NetworkClass by
@@ -124,6 +126,14 @@ func (r *Resolver) Resolve(ctx context.Context, networkClassID string) (*Resolve
 
 	if result.FabricManager == nil && result.K8sManager == nil {
 		return nil, fmt.Errorf("NetworkClass %q: %w", networkClassID, ErrNoManagerConfigured)
+	}
+	if managers.FNNMember != "" {
+		fnnMember, err := r.discovery.GetFNNMember(ctx, managers.FNNMember)
+		if err != nil {
+			return nil, fmt.Errorf("NetworkClass %q: resolving fnn_member %q: %w",
+				networkClassID, managers.FNNMember, err)
+		}
+		result.FNNMember = fnnMember
 	}
 
 	return result, nil

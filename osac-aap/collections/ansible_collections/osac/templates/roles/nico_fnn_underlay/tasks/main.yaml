@@ -1,0 +1,65 @@
+---
+- name: Validate the local DPU underlay identity
+  ansible.builtin.assert:
+    that:
+      - nico_fnn_underlay_asn | string | trim is match('^[0-9]+$')
+      - nico_fnn_underlay_asn | int >= 1
+      - nico_fnn_underlay_asn | int <= 4294967295
+      - nico_fnn_underlay_router_id | ansible.utils.ipaddr('address') == nico_fnn_underlay_router_id
+      - nico_fnn_underlay_loopback_ipv4 | ansible.utils.ipaddr('address') == nico_fnn_underlay_loopback_ipv4
+      - nico_fnn_underlay_vtep_source == nico_fnn_underlay_loopback_ipv4
+      - nico_fnn_underlay_neighbor_interface | length > 0
+      - nico_fnn_underlay_neighbor_interface in ansible_interfaces
+    fail_msg: >-
+      Each NICo DPU requires a valid local ASN, router-id, loopback/VTEP IPv4
+      address, and a discovered leaf-facing interface.
+
+- name: Validate that DPU underlay identities are unique
+  ansible.builtin.assert:
+    that:
+      - nico_fnn_underlay_asn_values | length == nico_fnn_underlay_asn_values | unique | length
+      - nico_fnn_underlay_router_id_values | length == nico_fnn_underlay_router_id_values | unique | length
+      - nico_fnn_underlay_loopback_values | length == nico_fnn_underlay_loopback_values | unique | length
+    fail_msg: >-
+      Local ASN, router-id, and loopback/VTEP address must be unique per DPU.
+  vars:
+    nico_fnn_underlay_asn_values: >-
+      {{ ansible_play_hosts_all | map('extract', hostvars, 'nico_fnn_underlay_asn') | map('int') | list }}
+    nico_fnn_underlay_router_id_values: >-
+      {{ ansible_play_hosts_all | map('extract', hostvars, 'nico_fnn_underlay_router_id') | list }}
+    nico_fnn_underlay_loopback_values: >-
+      {{ ansible_play_hosts_all | map('extract', hostvars, 'nico_fnn_underlay_loopback_ipv4') | list }}
+  run_once: true
+
+- name: Configure the DPU loopback and leaf-facing link-local interface
+  ansible.builtin.template:
+    src: addresses.yaml.j2
+    dest: "{{ nico_fnn_underlay_netplan_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  register: nico_fnn_underlay_address_config
+  when: nico_fnn_underlay_manage_addresses | bool
+
+- name: Apply the DPU address configuration
+  ansible.builtin.command:
+    cmd: netplan apply
+  when:
+    - nico_fnn_underlay_manage_addresses | bool
+    - nico_fnn_underlay_address_config is changed
+
+- name: Validate and install the DPU FRR underlay configuration
+  ansible.builtin.template:
+    src: frr.conf.j2
+    dest: "{{ nico_fnn_underlay_frr_config_path }}"
+    owner: root
+    group: frr
+    mode: "0640"
+    backup: true
+    validate: "{{ nico_fnn_underlay_validate_command }} %s"
+  register: nico_fnn_underlay_frr_config
+
+- name: Apply the DPU FRR underlay configuration
+  ansible.builtin.command:
+    cmd: "{{ nico_fnn_underlay_apply_command }} {{ nico_fnn_underlay_frr_config_path }}"
+  when: nico_fnn_underlay_frr_config is changed

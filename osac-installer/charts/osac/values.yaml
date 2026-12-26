@@ -40,8 +40,8 @@ global:
     maas:
       enabled: true
   # Primary networking configuration shared with the operator and AAP
-  # subcharts. Select fabricManager and/or k8sManager; Helm derives AAP
-  # backends and NetworkClass defaults from those manager names.
+  # subcharts. Select fabricManager plus optional fnnMember and k8sManager;
+  # Helm derives AAP backends and NetworkClass defaults from those names.
   networking:
     # Supported facade profiles:
     #   - fabricManager: netris, k8sManager: ""     → fabricManager netris
@@ -49,6 +49,7 @@ global:
     # CUDN is supported only for CaaS/BMaaS with an enabled operator and
     # ci.steps; vlan remains reserved and fails during render.
     fabricManager: ""
+    fnnMember: ""
     k8sManager: k8s_only
     netris:
       controllerUrl: ""

@@ -3,13 +3,14 @@ Expand global.networking into the effective NetworkClass fields and AAP knobs.
 
 Public API is manager-first:
   fabricManager: "" | netris | agentless_net | cudn_net (CaaS/ci.steps only; vlan reserved)
-  k8sManager: "" | k8s_only
+  k8sManager: "" | k8s_only | cudn_evpn
+  fnnMember: "" | nico
 
 Defaults when keys are omitted: fabricManager "" + k8sManager k8s_only (agentless).
 Setting fabricManager to netris without an explicit k8sManager leaves k8sManager empty.
 
 Validated combinations:
-  - fabricManager=netris + k8sManager="" → netris AAP + NetworkClass fabricManager=netris
+  - fabricManager=netris + fnnMember=nico + k8sManager=cudn_evpn → shared NetworkClass
   - fabricManager=agentless_net + k8sManager="" → AgentlessNet stub + NetworkClass fabricManager=agentless_net
   - fabricManager=cudn_net + k8sManager="" → CaaS ci.steps + CUDN NetworkClass
   - fabricManager="" + k8sManager=k8s_only → agentless AAP + NetworkClass k8sManager=k8s_only
@@ -17,7 +18,7 @@ Validated combinations:
 
 Rejected combinations:
   - any use of removed keys provider / overlay
-  - both fabricManager and k8sManager set (non-empty)
+  - fnnMember without fabricManager
   - fabricManager netris without a netris config block
   - fabricManager vlan (reserved); cudn_net without CaaS/ci.steps is rejected by validateValues
   - unknown fabricManager / k8sManager values
@@ -41,10 +42,12 @@ Returns a dict with:
 {{- else if eq $fabricManager "" -}}
   {{- $k8sManager = "k8s_only" -}}
 {{- end -}}
+{{- $fnnMember := $networking.fnnMember | default "" -}}
 
 {{- $allowedFabric := list "" "netris" "agentless_net" "cudn_net" "nico" -}}
 {{- $reservedFabric := list "vlan" -}}
-{{- $allowedK8s := list "" "k8s_only" -}}
+{{- $allowedK8s := list "" "k8s_only" "cudn_evpn" -}}
+{{- $allowedFNN := list "" "nico" -}}
 
 {{- if has $fabricManager $reservedFabric -}}
   {{- fail (printf "global.networking.fabricManager %q is reserved and not yet supported" $fabricManager) -}}
@@ -55,8 +58,14 @@ Returns a dict with:
 {{- if not (has $k8sManager $allowedK8s) -}}
   {{- fail (printf "global.networking.k8sManager must be \"\" or k8s_only (got %q)" $k8sManager) -}}
 {{- end -}}
-{{- if and (ne $fabricManager "") (ne $k8sManager "") -}}
-  {{- fail (printf "global.networking cannot set both fabricManager=%q and k8sManager=%q; choose one manager" $fabricManager $k8sManager) -}}
+{{- if not (has $fnnMember $allowedFNN) -}}
+  {{- fail (printf "global.networking.fnnMember must be \"\" or nico (got %q)" $fnnMember) -}}
+{{- end -}}
+{{- if and (ne $fnnMember "") (eq $fabricManager "") -}}
+  {{- fail "global.networking.fnnMember requires a non-empty fabricManager" -}}
+{{- end -}}
+{{- if and (ne $fnnMember "") (eq $fnnMember $fabricManager) -}}
+  {{- fail (printf "global.networking cannot use %q as both fabricManager and fnnMember" $fnnMember) -}}
 {{- end -}}
 {{- if and (eq $fabricManager "netris") (not $networking.netris) -}}
   {{- fail "global.networking.fabricManager=netris requires global.networking.netris configuration" -}}
@@ -106,6 +115,7 @@ Returns a dict with:
   "title" $defaultTitle
   "description" $defaultDescription
   "fabricManager" $fabricManager
+  "fnnMember" $fnnMember
   "k8sManager" $k8sManager
   "isDefault" true
   "defaults" (dict
@@ -123,11 +133,9 @@ Returns a dict with:
 
 {{- $effectiveFabric := $effectiveNetworkClass.fabricManager | default "" -}}
 {{- $effectiveK8s := $effectiveNetworkClass.k8sManager | default "" -}}
+{{- $effectiveFNN := $effectiveNetworkClass.fnnMember | default "" -}}
 {{- if and (eq $effectiveFabric "") (eq $effectiveK8s "") -}}
   {{- fail "global.networking requires fabricManager, k8sManager, or networkClass overrides that set a manager" -}}
-{{- end -}}
-{{- if and (ne $effectiveFabric "") (ne $effectiveK8s "") -}}
-  {{- fail (printf "effective NetworkClass cannot set both fabricManager=%q and k8sManager=%q" $effectiveFabric $effectiveK8s) -}}
 {{- end -}}
 {{- if has $effectiveFabric $reservedFabric -}}
   {{- fail (printf "NetworkClass fabricManager %q is reserved and not yet supported" $effectiveFabric) -}}
@@ -136,7 +144,16 @@ Returns a dict with:
   {{- fail (printf "NetworkClass fabricManager must be \"\", netris, nico, agentless_net, or cudn_net (got %q)" $effectiveFabric) -}}
 {{- end -}}
 {{- if and (ne $effectiveK8s "") (not (has $effectiveK8s $allowedK8s)) -}}
-  {{- fail (printf "NetworkClass k8sManager must be \"\" or k8s_only (got %q)" $effectiveK8s) -}}
+  {{- fail (printf "NetworkClass k8sManager must be \"\", k8s_only, or cudn_evpn (got %q)" $effectiveK8s) -}}
+{{- end -}}
+{{- if and (ne $effectiveFNN "") (not (has $effectiveFNN $allowedFNN)) -}}
+  {{- fail (printf "NetworkClass fnnMember must be \"\" or nico (got %q)" $effectiveFNN) -}}
+{{- end -}}
+{{- if and (ne $effectiveFNN "") (eq $effectiveFabric "") -}}
+  {{- fail "NetworkClass fnnMember requires a fabricManager" -}}
+{{- end -}}
+{{- if and (ne $effectiveFNN "") (eq $effectiveFNN $effectiveFabric) -}}
+  {{- fail (printf "NetworkClass cannot use %q as both fabricManager and fnnMember" $effectiveFNN) -}}
 {{- end -}}
 {{- if and (ne $fabricManager "") (ne $effectiveFabric $fabricManager) -}}
   {{- fail (printf "global.networking.networkClass.fabricManager must be %s when fabricManager=%s (got %q)" $fabricManager $fabricManager $effectiveFabric) -}}
@@ -155,6 +172,7 @@ Returns a dict with:
 
 {{- dict
       "fabricManager" $fabricManager
+  "fnnMember" $fnnMember
       "k8sManager" $k8sManager
       "aapNetrisEnabled" $aapNetrisEnabled
       "aapAgentlessEnabled" $aapAgentlessEnabled

@@ -3367,7 +3367,12 @@ var _ = Describe("Private bare metal instances server", func() {
 		)
 
 		It("allows the NICo template to own fabric programming for a resolved tenant subnet", func() {
-			subnetID, sgID := createSubnet(nil, new("cudn_localnet"))
+			subnetID, sgID := createSubnet(new("nico"), nil)
+			subnet, err := subnetDao.Get().SetId(subnetID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			subnet.GetObject().GetSpec().SetConsumer("nico")
+			_, err = subnetDao.Update().SetObject(subnet.GetObject()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
 			targetsDao, err := dao.NewGenericDAO[*privatev1.BareMetalPlacementTarget]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
 			target, err := targetsDao.Create().SetObject(&privatev1.BareMetalPlacementTarget{
@@ -3384,6 +3389,13 @@ var _ = Describe("Private bare metal instances server", func() {
 					Ready: true, ValidatedFingerprint: "validated-test-fingerprint", ObservedIpBlockCidr: "10.181.0.0/24", ValidatedAt: timestamppb.Now(),
 				},
 			}).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			typesDao, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceType]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).ToNot(HaveOccurred())
+			instanceType, err := typesDao.Get().SetId("default-type").Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			instanceType.GetObject().GetSpec().SetNicoPool(nil)
+			_, err = typesDao.Update().SetObject(instanceType.GetObject()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			templatesDao, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceTemplate]().
 				SetLogger(logger).SetTenancyLogic(tenancy).Build()

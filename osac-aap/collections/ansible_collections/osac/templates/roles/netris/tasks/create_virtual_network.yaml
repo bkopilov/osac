@@ -64,9 +64,36 @@
       (ID: {{ ipam_subnet_id | default('unknown') }})
   when: vn_ipv4_cidr | length > 0
 
+- name: Read the VPC detail for its L3 VNI
+  ansible.builtin.include_role:
+    name: netris.controller.vpc
+    tasks_from: read
+  vars:
+    vpc_name: "{{ vn_name }}"
+    vpc_lookup_id: "{{ vpc_id }}"
+    vpc_tenant_id: "{{ netris_tenant_id }}"
+
+- name: Validate the Netris VPC L3 VNI
+  ansible.builtin.assert:
+    that:
+      - netris_vpc is mapping
+      - netris_vpc.id | string == vpc_id | string
+      - netris_vpc.vni is defined
+      - (netris_vpc.vni | string | trim) is match('^[0-9]+$')
+      - (netris_vpc.vni | string | trim | int) >= 1
+      - (netris_vpc.vni | string | trim | int) <= 16777215
+    fail_msg: >-
+      Netris VPC '{{ vn_name }}' did not return a usable L3 VNI. Expected a decimal
+      value between 1 and 16777215 in the VPC vni field.
+
+- name: Export the Netris L3 VNI
+  ansible.builtin.set_fact:
+    vn_l3_vni: "{{ netris_vpc.vni | string | trim | int }}"
+
 - name: Export VirtualNetwork VPC ID
   ansible.builtin.set_stats:
     data:
       vpc_id: "{{ vpc_id | int }}"
+      l3_vni: "{{ vn_l3_vni | string }}"
     per_host: false
     aggregate: false

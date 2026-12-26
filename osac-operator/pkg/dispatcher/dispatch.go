@@ -17,6 +17,9 @@ limitations under the License.
 package dispatcher
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/osac-project/osac/osac-operator/pkg/networkmanager"
 )
 
@@ -29,6 +32,11 @@ const (
 
 	// ManagerRoleK8s targets the k8s manager for overlay-to-fabric bridging.
 	ManagerRoleK8s ManagerRole = "k8s"
+
+	// ManagerRoleFNN targets a third-party FNN member selected by a Subnet
+	// consumer. It is represented as the fabric target for that Subnet so the
+	// existing provisioning lifecycle remains unchanged.
+	ManagerRoleFNN ManagerRole = "fnn"
 
 	// K8sOnlyManagerName identifies the composite Kubernetes-only manager. It
 	// is the only manager allowed to satisfy a fabric-role fallback because it
@@ -89,6 +97,55 @@ func (p *DispatchPlan) K8sTarget() *DispatchTarget {
 		}
 	}
 	return nil
+}
+
+// FNNTarget returns the configured FNN-member target, or nil if not present.
+func (p *DispatchPlan) FNNTarget() *DispatchTarget {
+	if p == nil {
+		return nil
+	}
+	for i := range p.Targets {
+		if p.Targets[i].Role == ManagerRoleFNN {
+			return &p.Targets[i]
+		}
+	}
+	return nil
+}
+
+// SelectSubnetConsumerPlan returns the dispatch plan for a Subnet consumer.
+// An empty consumer returns the default plan unchanged. The currently supported
+// consumer is an FNN member; it is returned in the fabric role because the
+// selected manager exclusively realizes that Subnet's fabric CIDR.
+func SelectSubnetConsumerPlan(
+	ctx context.Context, resolver *Resolver, networkClassID string, defaultPlan *DispatchPlan, consumer string,
+) (*DispatchPlan, error) {
+	if consumer == "" {
+		return defaultPlan, nil
+	}
+	if resolver == nil || networkClassID == "" {
+		return nil, fmt.Errorf("subnet consumer %q requires a configured NetworkClass and manager resolver", consumer)
+	}
+	resolved, err := resolver.Resolve(ctx, networkClassID)
+	if err != nil {
+		return nil, fmt.Errorf("resolving managers for Subnet consumer %q: %w", consumer, err)
+	}
+	return selectSubnetConsumerPlan(defaultPlan, resolved, consumer)
+}
+
+func selectSubnetConsumerPlan(defaultPlan *DispatchPlan, resolved *ResolvedManagers, consumer string) (*DispatchPlan, error) {
+	switch consumer {
+	case "":
+		return defaultPlan, nil
+	case "nico":
+		if resolved == nil || resolved.FNNMember == nil || resolved.FNNMember.Name != consumer {
+			return nil, fmt.Errorf("NetworkClass has no fnn_member %q for Subnet consumer %q", consumer, consumer)
+		}
+		return &DispatchPlan{Targets: []DispatchTarget{{
+			Role: ManagerRoleFabric, Manager: *resolved.FNNMember,
+		}}}, nil
+	default:
+		return nil, fmt.Errorf("unsupported Subnet consumer %q", consumer)
+	}
 }
 
 // ResourceDispatchConfig defines which manager roles handle a given resource type.

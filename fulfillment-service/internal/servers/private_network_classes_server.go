@@ -307,12 +307,22 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(ctx context.Context,
 				"field 'k8s_manager' is immutable and cannot be changed from '%s' to '%s'",
 				existingNC.GetK8SManager(), newNC.GetK8SManager())
 		}
+
+		if existingNC.HasFnnMember() && newNC.GetFnnMember() != existingNC.GetFnnMember() {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"field 'fnn_member' is immutable and cannot be changed from '%s' to '%s'",
+				existingNC.GetFnnMember(), newNC.GetFnnMember())
+		}
 	}
 
 	// NC-VAL-05: at least one of fabric_manager or k8s_manager is required
 	if !hasAnyManager(newNC) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"at least one of 'fabric_manager' or 'k8s_manager' is required")
+	}
+	if newNC.HasFnnMember() && newNC.GetFnnMember() != "nico" {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'fnn_member': only 'nico' is supported")
 	}
 
 	// NC-VAL-08: Validate defaults if present

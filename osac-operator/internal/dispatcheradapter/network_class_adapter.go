@@ -54,5 +54,6 @@ func (a *NetworkClassAdapter) GetNetworkClass(ctx context.Context, networkClassI
 	return &dispatcher.NetworkClassManagers{
 		FabricManager: nc.GetFabricManager(),
 		K8sManager:    nc.GetK8SManager(),
+		FNNMember:     nc.GetFnnMember(),
 	}, nil
 }

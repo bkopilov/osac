@@ -256,6 +256,15 @@ render_success \
   --set-string service.externalHostname=fulfillment-api.test.example.com \
   --set-string service.internalHostname=fulfillment-internal-api.test.example.com
 
+# The E2E profile composes one NetworkClass from the fabric manager, FNN
+# member, and Kubernetes manager. Each participant must also be registered.
+render_success \
+  netris-cudn-fnn \
+  'fnn_member\":\"nico' \
+  --values "${SCRIPT_DIR}/../values/cudn-evpn-netris-test/instance.yaml" \
+  --set-string service.externalHostname=fulfillment-api.test.example.com \
+  --set-string service.internalHostname=fulfillment-internal-api.test.example.com
+
 render_success \
   netris-full-ci-validate-certs \
   'NETRIS_VALIDATE_CERTS: "false"' \

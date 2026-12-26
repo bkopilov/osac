@@ -51,7 +51,7 @@ def test_virtual_network_provisioning_uses_idempotent_vpc_create_or_find() -> No
     assert "vpc_id" in created["ansible.builtin.set_fact"]
 
 
-def test_virtual_network_exports_vpc_id_as_aap_job_artifact() -> None:
+def test_virtual_network_exports_vpc_id_and_l3_vni_as_aap_job_artifacts() -> None:
     tasks = _virtual_network_tasks()
     task_names = [task.get("name") for task in tasks]
     vpc_create_index = task_names.index("Create VPC in Netris controller")
@@ -62,19 +62,22 @@ def test_virtual_network_exports_vpc_id_as_aap_job_artifact() -> None:
     assert vpc_create_index < vpc_validation_index < ipam_create_index < export_index
     assert export_index == len(tasks) - 1
     assert tasks[export_index]["ansible.builtin.set_stats"] == {
-        "data": {"vpc_id": "{{ vpc_id | int }}"},
+        "data": {
+            "vpc_id": "{{ vpc_id | int }}",
+            "l3_vni": "{{ vn_l3_vni | string }}",
+        },
         "per_host": False,
         "aggregate": False,
     }
 
 
-def test_vpc_id_artifact_replaces_previous_value_and_is_an_integer(tmp_path: Path) -> None:
+def test_vpc_artifacts_replace_previous_values_and_use_the_expected_types(tmp_path: Path) -> None:
     ansible_playbook = shutil.which("ansible-playbook")
     assert ansible_playbook is not None, "ansible-playbook must be installed in the AAP dev environment"
 
     export_task = next(task for task in _virtual_network_tasks() if task.get("name") == "Export VirtualNetwork VPC ID")
-    first_export = {**export_task, "vars": {"vpc_id": 7}}
-    final_export = {**export_task, "vars": {"vpc_id": "19"}, "register": "export_result"}
+    first_export = {**export_task, "vars": {"vpc_id": 7, "vn_l3_vni": 100}}
+    final_export = {**export_task, "vars": {"vpc_id": "19", "vn_l3_vni": "8192"}, "register": "export_result"}
     playbook = tmp_path / "export_vpc_id.yaml"
     ansible_config = tmp_path / "ansible.cfg"
     ansible_home = tmp_path / "ansible-home"
@@ -100,6 +103,7 @@ def test_vpc_id_artifact_replaces_previous_value_and_is_an_integer(tmp_path: Pat
                                 "that": [
                                     "export_result.ansible_stats.data.vpc_id == 19",
                                     "export_result.ansible_stats.data.vpc_id is integer",
+                                    "export_result.ansible_stats.data.l3_vni == '8192'",
                                 ]
                             },
                         },
@@ -124,7 +128,8 @@ def test_vpc_id_artifact_replaces_previous_value_and_is_an_integer(tmp_path: Pat
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert re.search(r'RUN:\s*\{\s*"vpc_id": 19\s*\}', result.stdout), result.stdout
+    assert re.search(r'"vpc_id": 19', result.stdout), result.stdout
+    assert re.search(r'"l3_vni": "8192"', result.stdout), result.stdout
 
 
 def _run_vpc_id_validation(

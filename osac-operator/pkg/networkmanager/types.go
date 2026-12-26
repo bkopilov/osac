@@ -36,6 +36,11 @@ const (
 	// LabelK8sManager is the label key that identifies a ConfigMap as a k8s manager registration.
 	LabelK8sManager = "osac.openshift.io/network-k8s-manager"
 
+	// LabelFNNMember is the label key that identifies a ConfigMap as an FNN
+	// member registration. An FNN member is a third-party BGP EVPN VTEP, such as
+	// a NICo DPU/HBN, that participates in a fabric managed by another manager.
+	LabelFNNMember = "osac.openshift.io/network-fnn-member"
+
 	// DataKeyName is the ConfigMap data key for the manager's unique identifier.
 	DataKeyName = "name"
 
@@ -61,6 +66,9 @@ const (
 
 	// K8sManager bridges the Kubernetes OVN overlay to the physical fabric.
 	K8sManager ManagerType = "k8s"
+
+	// FNNMember programs a DPU/HBN as a third-party BGP EVPN VTEP.
+	FNNMember ManagerType = "fnn"
 )
 
 // Capability represents a networking capability that a manager can support.

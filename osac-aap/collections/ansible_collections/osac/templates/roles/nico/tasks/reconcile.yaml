@@ -66,9 +66,12 @@
     that:
       - nico_parent.resources | length == 1
       - nico_parent.resources[0].metadata.annotations['osac.openshift.io/tenant'] == lookup('env', 'NICO_BMAAS_OSAC_TENANT_ID')
-      - nico_parent.resources[0].status.nico.ipBlockId | default('') | length > 0
-      - nico_parent.resources[0].status.nico.observedCidr | default('') | length > 0
-    fail_msg: The parent VirtualNetwork is missing, owned by another tenant, or has no NICo IP Block
+      - nico_parent.resources[0].spec.ipv4Cidr | default('') | length > 0
+      - nico_parent.resources[0].status.l3Vni | default(0) | int >= 1
+      - >-
+        nico_parent.resources[0].status.routeTarget | default('')
+        == '0:' ~ (nico_parent.resources[0].status.l3Vni | default(0) | int)
+    fail_msg: The parent VirtualNetwork is missing, owned by another tenant, or has no shared L3 VNI and route-target
   when:
     - nico_kind == 'Subnet'
     - nico_state == 'present'
@@ -79,7 +82,9 @@
     kind: "{{ nico_kind }}"
     state: "{{ nico_state }}"
     parent_network: >-
-      {{ ((nico_parent.resources[0].status | default({})).nico | default({}, true))
+      {{ dict(observedCidr=nico_parent.resources[0].spec.ipv4Cidr,
+              l3Vni=(nico_parent.resources[0].status.l3Vni | default(0) | int),
+              routeTarget=nico_parent.resources[0].status.routeTarget | default(''))
          if nico_parent.resources | default([]) | length == 1 else {} }}
     peer_networks: "{{ nico_peers.resources | default([]) }}"
   register: nico_result
@@ -94,5 +99,7 @@
       vpc_prefix_id: "{{ nico_result.network.vpcPrefixId | default('') }}"
       ip_block_id: "{{ nico_result.network.ipBlockId | default('') }}"
       observed_cidr: "{{ nico_result.network.observedCidr | default('') }}"
+      l3_vni: "{{ nico_result.network.l3Vni | default(0) | int }}"
+      nico_route_target: "{{ nico_result.network.routeTarget | default('') }}"
     per_host: false
   when: nico_state == 'present'

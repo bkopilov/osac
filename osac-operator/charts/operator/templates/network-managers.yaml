@@ -47,6 +47,26 @@ Accepts either a string (legacy) or an array of capability tokens.
 {{- if and .Values.global .Values.global.expertOverrides }}
 {{- $netExpert = .Values.global.expertOverrides.networkManagers | default false -}}
 {{- end }}
+{{- range $name, $mgr := .Values.networkManagers.fnnMembers }}
+{{- if $mgr.enabled }}
+{{- $cmName := include "osac-operator.networkManagerConfigMapName" (dict "prefix" "osac-network-fnn-member" "key" $name "seen" $seenConfigMapNames) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $cmName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" $ | nindent 4 }}
+    osac.openshift.io/network-fnn-member: "true"
+data:
+  name: {{ $name | quote }}
+  {{- if $mgr.description }}
+  description: {{ $mgr.description | quote }}
+  {{- end }}
+  capabilities: {{ include "osac-operator.networkManagerCapabilities" $mgr.capabilities | quote }}
+{{- end }}
+{{- end }}
 {{- range $name, $mgr := .Values.networkManagers.fabricManagers }}
 {{- $mgrEnabled := $mgr.enabled -}}
 {{- if and (not $netExpert) $netrisEnabled (eq $name "netris") }}

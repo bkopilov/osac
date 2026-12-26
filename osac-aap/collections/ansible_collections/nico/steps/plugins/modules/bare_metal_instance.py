@@ -81,6 +81,16 @@ options:
     description:
       - Administrator-selected Machine for targeted creation. Use instead of instance_type_id.
       - The NICo tenant account must permit targeted Instance creation at the VPC's Site.
+  target_device:
+    type: str
+    description:
+      - NICo DPU that must program the FNN interface. Required with
+        C(target_device_instance) for deterministic multi-DPU placement.
+  target_device_instance:
+    type: int
+    default: -1
+    description:
+      - Zero-based NICo DPU instance. Required when C(target_device) is set.
   subnet_id:
     type: str
   vpc_prefix_id:
@@ -175,6 +185,17 @@ def assert_owned(instance, params, machine_id=None):
         raise NicoError("Instance Machine ID differs from the saved BMI Machine ID")
 
 
+def validate_target_device(params):
+    device = params.get("target_device", "")
+    device_instance = params.get("target_device_instance", -1)
+    if device and device_instance < 0:
+        raise NicoError("target_device_instance is required with target_device")
+    if not device and device_instance >= 0:
+        raise NicoError("target_device_instance requires target_device")
+    if device_instance < -1:
+        raise NicoError("target_device_instance must be a non-negative integer")
+
+
 def wait_for_instance(client, instance_id, timeout, interval, progress=None):
     deadline = time.monotonic() + timeout
     while True:
@@ -262,6 +283,22 @@ def validate_network_configuration(params):
         raise NicoError("unsupported NICo VPC network virtualization type")
 
 
+def configured_interfaces(instance, params):
+    network_key = "subnetId" if params["network_virtualization_type"] == "ETHERNET_VIRTUALIZER" else "vpcPrefixId"
+    network_id = params["subnet_id"] or params["vpc_prefix_id"]
+    interfaces = [interface for interface in instance.get("interfaces") or []
+                  if interface.get(network_key) == network_id]
+    target_device = params.get("target_device", "")
+    target_device_instance = params.get("target_device_instance", -1)
+    if target_device:
+        interfaces = [interface for interface in interfaces
+                      if interface.get("device") == target_device]
+    if target_device_instance >= 0:
+        interfaces = [interface for interface in interfaces
+                      if interface.get("deviceInstance") == target_device_instance]
+    return interfaces
+
+
 def assigned_ip(instance, params):
     if params["network_virtualization_type"] == "FLAT":
         if instance.get("autoNetwork") is not True:
@@ -280,10 +317,7 @@ def assigned_ip(instance, params):
             raise NicoError("Ready FLAT Instance has no unique address in the bound OSAC Subnet CIDR")
         return matching[0]
 
-    network_key = "subnetId" if params["network_virtualization_type"] == "ETHERNET_VIRTUALIZER" else "vpcPrefixId"
-    network_id = params["subnet_id"] or params["vpc_prefix_id"]
-    matching = [interface for interface in instance.get("interfaces") or []
-                if interface.get(network_key) == network_id]
+    matching = configured_interfaces(instance, params)
     if len(matching) != 1 or not matching[0].get("ipAddresses"):
         raise NicoError("Ready Instance has no unique configured interface with an assigned IP address")
     return matching[0]["ipAddresses"][0]
@@ -352,6 +386,7 @@ def ensure_present(client, progress=None):
         if not params[key]:
             raise NicoError(f"{key} is required for Instance create")
     target_machine_id = params["target_machine_id"]
+    validate_target_device(params)
     if bool(params["instance_type_id"]) == bool(target_machine_id):
         raise NicoError("configure exactly one of instance_type_id or target_machine_id")
     if not params["operating_system_id"]:
@@ -422,6 +457,9 @@ def ensure_present(client, progress=None):
             else:
                 interface = {"isPhysical": True}
                 interface["subnetId" if params["subnet_id"] else "vpcPrefixId"] = params["subnet_id"] or params["vpc_prefix_id"]
+                if params.get("target_device"):
+                    interface["device"] = params["target_device"]
+                    interface["deviceInstance"] = params.get("target_device_instance")
                 body["interfaces"] = [interface]
             body["operatingSystemId"] = params["operating_system_id"]
             if user_data is not None:
@@ -510,6 +548,8 @@ def main():
         vpc_id=dict(type="str", default=""), instance_type_id=dict(type="str", default=""),
         target_machine_id=dict(type="str", default=""),
         subnet_id=dict(type="str", default=""), vpc_prefix_id=dict(type="str", default=""),
+        target_device=dict(type="str", default=""),
+        target_device_instance=dict(type="int", default=-1),
         fnn_managed=dict(type="bool", default=False),
         osac_tenant_id=dict(type="str", default=""),
         osac_virtual_network_id=dict(type="str", default=""),

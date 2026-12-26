@@ -15,6 +15,7 @@ global:
     # Netris remains the AAP/fabric backend. The profile's expert NetworkClass
     # below additionally selects cudn_evpn as the Kubernetes manager.
     fabricManager: "netris"
+    fnnMember: "nico"
     k8sManager: ""
     netris:
       controllerUrl: "https://redhat-ctl.netris.io"
@@ -67,6 +68,12 @@ operator:
       netris:
         enabled: true
         description: "Netris SDN fabric manager"
+        capabilities:
+        - ipv4
+    fnnMembers:
+      nico:
+        enabled: true
+        description: "NICo FNN third-party BGP EVPN VTEP manager"
         capabilities:
         - ipv4
     k8sManagers:
@@ -200,6 +207,7 @@ networkClass:
     physical fabric manager.
   k8sManager: "cudn_evpn"
   fabricManager: "netris"
+  fnnMember: "nico"
   isDefault: true
 
 # --- Validation ---

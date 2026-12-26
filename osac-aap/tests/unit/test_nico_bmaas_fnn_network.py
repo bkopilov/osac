@@ -88,7 +88,14 @@ class FakeClient:
             raise nico.NicoHTTPError(404, "not found")
         if method == "POST" and path == "vpc":
             self.posts.append((path, body))
-            self.vpc = {**body, "tenantId": "nico-tenant-id", "status": "Ready"}
+            self.vpc = {
+                **body,
+                "vniId": 8192,
+                "routeTargetImport": "0:8192",
+                "routeTargetExport": "0:8192",
+                "tenantId": "nico-tenant-id",
+                "status": "Ready",
+            }
             return 201, self.vpc
         if method == "POST" and path == "vpc-prefix":
             self.posts.append((path, body))
@@ -117,7 +124,8 @@ def test_virtual_network_uses_the_tenant_supernet_block():
 
     assert [path for path, _ in client.posts] == ["vpc"]
     assert vpc == {"siteId": "site-id", "tenantId": "nico-tenant-id", "vpcId": client.vpc["id"],
-                   "ipBlockId": "tenant-block-id", "observedCidr": "10.182.1.0/24"}
+                   "ipBlockId": "tenant-block-id", "observedCidr": "10.182.1.0/24",
+                   "l3Vni": 8192, "routeTarget": "0:8192"}
     assert manager().reconcile(client, "VirtualNetwork", "present", vpc) == vpc
     assert len(client.posts) == 1
 
@@ -213,12 +221,18 @@ def test_subnet_outside_its_virtual_network_is_rejected_before_any_create():
     assert [path for path, _ in client.posts] == ["vpc"]
 
 
-@pytest.mark.parametrize("change", [{"vpcId": "another-vpc"}, {"ipBlockId": ""}])
-def test_subnet_rejects_a_parent_from_another_network(change):
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"vpcId": "another-vpc"}, "parent VirtualNetwork VPC differs"),
+        ({"ipBlockId": ""}, "parent VirtualNetwork IP Block differs"),
+    ],
+)
+def test_subnet_rejects_a_parent_from_another_network(change, error):
     client = FakeClient(params())
     vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
 
-    with pytest.raises(nico.NicoError, match="no NICo IP Block"):
+    with pytest.raises(nico.NicoError, match=error):
         manager().reconcile(client, "Subnet", "present", {}, dict(vpc, **change))
 
 
@@ -312,7 +326,7 @@ def test_fabric_manager_owns_each_resource_lifecycle():
     fnn = manager()
     client = FakeClient(params())
 
-    with pytest.raises(nico.NicoError, match="no NICo IP Block"):
+    with pytest.raises(nico.NicoError, match="no observed CIDR"):
         fnn.reconcile(client, "Subnet", "present", {}, {})
     assert client.posts == []
     vpc = fnn.reconcile(client, "VirtualNetwork", "present", {})

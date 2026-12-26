@@ -1,0 +1,10 @@
+---
+- name: Configure the NICo FNN DPU underlay
+  hosts: nico_dpus
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Configure one DPU/HBN as a third-party EVPN VTEP
+      ansible.builtin.include_role:
+        name: osac.templates.nico_fnn_underlay

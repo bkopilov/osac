@@ -498,6 +498,35 @@
               "default": "5m",
               "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
             },
+            "fnnMembers": {
+              "type": "object",
+              "description": "Map of FNN member name → registration. An FNN member is selected by a Subnet consumer and programs DPU/HBN routing without replacing fabricManager.",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Create a ConfigMap for this FNN member"
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Human-readable description stored on the ConfigMap"
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "description": "FNN member capability tokens.",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "ipv4"
+                      ]
+                    },
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
             "fabricManagers": {
               "type": "object",
               "description": "Map of fabric manager name → registration. Keys become ConfigMap names (underscores converted to hyphens) and the NetworkClass fabricManager value.",
@@ -2489,6 +2518,15 @@
           "description": "fabricManager name to set on the NetworkClass (must match a manager already registered via operator.networkManagers.fabricManagers)",
           "default": ""
         },
+        "fnnMember": {
+          "type": "string",
+          "description": "FNN member name to set on the NetworkClass (must match a manager already registered via operator.networkManagers.fnnMembers)",
+          "enum": [
+            "",
+            "nico"
+          ],
+          "default": ""
+        },
         "defaults": {
           "type": "object",
           "description": "Tenant-onboarding defaults. Required for this NetworkClass to auto-create a default VirtualNetwork/Subnet/SecurityGroup for new tenants.",
@@ -2719,13 +2757,23 @@
         },
         "k8sManager": {
           "type": "string",
-          "description": "Kubernetes manager profile. Supported: empty string or k8s_only. Cannot be set together with a non-empty fabricManager.",
+      "description": "Kubernetes manager profile. Supported: empty string, k8s_only, or cudn_evpn.",
           "enum": [
             "",
-            "k8s_only"
+        "k8s_only",
+        "cudn_evpn"
           ],
           "default": "k8s_only"
         },
+    "fnnMember": {
+      "type": "string",
+      "description": "Third-party FNN member. Supported: empty string or nico. Requires a non-empty fabricManager.",
+      "enum": [
+        "",
+        "nico"
+      ],
+      "default": ""
+    },
         "netris": {
           "$ref": "#/$defs/networkingNetris"
         },
@@ -2746,15 +2794,10 @@
             ]
           },
           "then": {
-            "required": [
-              "netris"
-            ],
-            "properties": {
-              "k8sManager": {
-                "enum": [
-                  ""
-                ]
-              },
+        "required": [
+          "netris"
+        ],
+        "properties": {
               "netris": {
                 "required": [
                   "controllerUrl",
@@ -2925,6 +2968,14 @@
           "type": "string",
           "description": "Fabric manager override. If omitted, Helm derives it from global.networking.fabricManager."
         },
+    "fnnMember": {
+      "type": "string",
+      "description": "Third-party FNN member override. If omitted, Helm derives it from global.networking.fnnMember.",
+      "enum": [
+        "",
+        "nico"
+      ]
+    },
         "k8sManager": {
           "type": "string",
           "description": "Kubernetes manager override. If omitted, Helm derives it from global.networking.k8sManager."

@@ -7,6 +7,7 @@
 {{- end }}
 {{- if $networkClass.enabled }}
 {{- $fabricManager := $networkClass.fabricManager | default "" -}}
+{{- $fnnMember := $networkClass.fnnMember | default "" -}}
 {{- $k8sManager := $networkClass.k8sManager | default "" -}}
 {{- $title := $networkClass.title -}}
 {{- $egressRules := list -}}
@@ -30,6 +31,7 @@
 {{- if $networkClass.description }}{{ $_ := set $body "description" $networkClass.description }}{{ end -}}
 {{- if $k8sManager }}{{ $_ := set $body "k8s_manager" $k8sManager }}{{ end -}}
 {{- if $fabricManager }}{{ $_ := set $body "fabric_manager" $fabricManager }}{{ end -}}
+{{- if $fnnMember }}{{ $_ := set $body "fnn_member" $fnnMember }}{{ end -}}
 apiVersion: batch/v1
 kind: Job
 metadata:

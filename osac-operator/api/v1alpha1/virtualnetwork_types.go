@@ -95,6 +95,18 @@ type VirtualNetworkStatus struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Type=string
 	BackendNetworkID string `json:"backendNetworkId,omitempty"`
+
+	// L3VNI is the numeric L3 VNI allocated by the fabric manager. NICo FNN
+	// reuses this VNI for the tenant VPC and derives import/export RT 0:<VNI>.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=16777215
+	L3VNI int32 `json:"l3Vni,omitempty"`
+
+	// RouteTarget is the shared import/export route-target for the L3 VNI.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Type=string
+	RouteTarget string `json:"routeTarget,omitempty"`
 	// Conditions holds an array of metav1.Condition that describe the state of the VirtualNetwork
 	// +kubebuilder:validation:Optional
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type" protobuf:"bytes,1,rep,name=conditions"`
@@ -108,6 +120,8 @@ type NicoNetworkStatus struct {
 	VPCPrefixID  string `json:"vpcPrefixId,omitempty"`
 	IPBlockID    string `json:"ipBlockId,omitempty"`
 	ObservedCIDR string `json:"observedCidr,omitempty"`
+	L3VNI        int32  `json:"l3Vni,omitempty"`
+	RouteTarget  string `json:"routeTarget,omitempty"`
 }
 
 // +kubebuilder:object:root=true

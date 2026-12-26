@@ -9,7 +9,7 @@ from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.nico.steps.plugins.module_utils.fnn import (
     NicoClient, NicoError, NicoHTTPError, _named_prefixes, _stable_vpc_id,
     check_network_overlap, ensure_prefix, ensure_vpc, find_tenant_block, get_or_none,
-    validate_subnet_block, validate_vn_cidr,
+    validate_route_target, validate_subnet_block, validate_vn_cidr,
 )
 
 
@@ -24,6 +24,9 @@ description:
     tenant block that the provider allocated for the supernet.
   - A Subnet must be inside its VirtualNetwork. It owns a VPC Prefix with its
     exact CIDR, cut from that IP Block.
+  - A Netris-backed VirtualNetwork publishes a shared L3 VNI. A NICo Subnet
+    creates or adopts the NICo VPC with that VNI and import/export RT
+    C(0:<VNI>), then creates its Prefix.
 options:
   resource:
     description: Current OSAC Kubernetes resource including metadata, spec and status.
@@ -71,26 +74,36 @@ def remove(client, path, obj):
         time.sleep(client.params["poll_interval"])
 
 
-def _parent_block(identity, state, saved, parent):
-    # A Subnet cuts its prefix from the IP Block of its VirtualNetwork. On
-    # delete the parent can already be gone, so fall back to the saved block.
-    if all(parent.get(k) == identity[k] for k in ("siteId", "tenantId", "vpcId")) and parent.get("ipBlockId"):
-        return parent["ipBlockId"]
-    if state == "absent" and saved.get("ipBlockId"):
-        return saved["ipBlockId"]
-    raise NicoError("parent VirtualNetwork has no NICo IP Block for the configured tenant, site and VPC")
-
-
 def reconcile(client, kind, state, saved, parent=None, peers=None):
     p = client.params
     parent = parent or {}
     vpc_id = _stable_vpc_id(p["osac_tenant_id"], p["osac_virtual_network_id"], p["site_id"])
     identity = {"siteId": p["site_id"], "tenantId": p["tenant_id"], "vpcId": vpc_id}
     if kind == "Subnet":
-        identity.update(ipBlockId=_parent_block(identity, state, saved, parent),
-                        observedCidr=p["osac_subnet_cidr"])
-    if saved and any(saved.get(k) != v for k, v in identity.items()):
-        raise NicoError("saved network identity differs from the configured tenant, site or network")
+        identity.update(
+            ipBlockId=saved.get("ipBlockId") or find_tenant_block(client, p["tenant_supernet"]),
+            observedCidr=p["osac_subnet_cidr"],
+        )
+        if state == "present" and parent:
+            if parent.get("vpcId") and parent["vpcId"] != vpc_id:
+                raise NicoError("parent VirtualNetwork VPC differs from the OSAC VirtualNetwork")
+            if "ipBlockId" in parent and parent["ipBlockId"] != identity["ipBlockId"]:
+                raise NicoError("parent VirtualNetwork IP Block differs from the tenant supernet block")
+    for key, value in identity.items():
+        if key in saved and saved[key] != value:
+            raise NicoError("saved network identity differs from the configured tenant, site or network")
+
+    if kind == "Subnet" and state == "present":
+        if not parent.get("observedCidr"):
+            raise NicoError("parent VirtualNetwork has no observed CIDR")
+        if parent.get("routeTarget") and not validate_route_target(parent["routeTarget"], parent.get("l3Vni")):
+            raise NicoError("parent VirtualNetwork route-target does not match its L3 VNI")
+        vpc = ensure_vpc(client, create=True, l3_vni=parent.get("l3Vni"))
+        identity.update(l3Vni=vpc["l3Vni"], routeTarget=vpc["routeTarget"])
+        subnet = validate_subnet_block(client, identity["ipBlockId"], parent["observedCidr"])
+        identity["vpcPrefixId"] = ensure_prefix(client, vpc_id, identity["ipBlockId"], subnet,
+                                                saved.get("vpcPrefixId"))
+        return identity
 
     if state == "present" and kind == "VirtualNetwork":
         network = validate_vn_cidr(p["osac_virtual_network_cidr"], p["tenant_supernet"])
@@ -98,16 +111,9 @@ def reconcile(client, kind, state, saved, parent=None, peers=None):
         ip_block_id = find_tenant_block(client, p["tenant_supernet"])
         if saved.get("ipBlockId") and saved["ipBlockId"] != ip_block_id:
             raise NicoError("NICo IP Block differs from saved provider identity")
-        ensure_vpc(client, create=True)
-        return dict(identity, ipBlockId=ip_block_id, observedCidr=str(network))
-    if state == "present":
-        if not parent.get("observedCidr"):
-            raise NicoError("parent VirtualNetwork has no observed CIDR")
-        ensure_vpc(client, create=False)
-        subnet = validate_subnet_block(client, identity["ipBlockId"], parent["observedCidr"])
-        identity["vpcPrefixId"] = ensure_prefix(client, vpc_id, identity["ipBlockId"], subnet,
-                                                saved.get("vpcPrefixId"))
-        return identity
+        vpc = ensure_vpc(client, create=True)
+        return dict(identity, ipBlockId=ip_block_id, observedCidr=str(network),
+                    l3Vni=vpc["l3Vni"], routeTarget=vpc["routeTarget"])
 
     vpc_path = "vpc/" + vpc_id
     vpc = get_or_none(client, "tenant", vpc_path)

@@ -53,6 +53,11 @@ func (d *Discovery) ListK8sManagers(ctx context.Context) ([]Manager, error) {
 	return d.listManagers(ctx, LabelK8sManager, K8sManager)
 }
 
+// ListFNNMembers returns all registered FNN members in the configured namespace.
+func (d *Discovery) ListFNNMembers(ctx context.Context) ([]Manager, error) {
+	return d.listManagers(ctx, LabelFNNMember, FNNMember)
+}
+
 // GetFabricManager finds a fabric manager by its data.name value.
 // Returns an error if the manager is not found.
 func (d *Discovery) GetFabricManager(ctx context.Context, name string) (*Manager, error) {
@@ -63,6 +68,12 @@ func (d *Discovery) GetFabricManager(ctx context.Context, name string) (*Manager
 // Returns an error if the manager is not found.
 func (d *Discovery) GetK8sManager(ctx context.Context, name string) (*Manager, error) {
 	return d.getManager(ctx, name, LabelK8sManager, K8sManager)
+}
+
+// GetFNNMember finds an FNN member by its data.name value.
+// Returns an error if the manager is not found.
+func (d *Discovery) GetFNNMember(ctx context.Context, name string) (*Manager, error) {
+	return d.getManager(ctx, name, LabelFNNMember, FNNMember)
 }
 
 // listManagers lists all ConfigMaps matching the given label and parses them as managers.

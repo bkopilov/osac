@@ -429,7 +429,10 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 			}}
 			mockProvider.getProvisionStatusFunc = func(_ context.Context, _ client.Object, id string) (provisioning.ProvisionStatus, error) {
 				return provisioning.ProvisionStatus{JobID: id, State: osacv1alpha1.JobStateSucceeded,
-					Outputs: map[string]any{"nico_site_id": site, "nico_tenant_id": "tenant", "vpc_id": "vpc"}}, nil
+					Outputs: map[string]any{
+						"nico_site_id": site, "nico_tenant_id": "tenant", "vpc_id": "vpc",
+						"l3_vni": "8192", "nico_route_target": "0:8192",
+					}}, nil
 			}
 			_, err := reconciler.handleProvisioning(ctx, vnet)
 			Expect(err).NotTo(HaveOccurred())
@@ -437,6 +440,8 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 			if site != "" {
 				Expect(vnet.Status.Nico.SiteID).To(Equal(site))
 				Expect(vnet.Status.BackendNetworkID).To(Equal("vpc"))
+				Expect(vnet.Status.L3VNI).To(Equal(int32(8192)))
+				Expect(vnet.Status.RouteTarget).To(Equal("0:8192"))
 			} else {
 				Expect(vnet.Status.Nico).To(BeNil())
 				Expect(vnet.Status.ProvisioningJobs[0].State).To(Equal(osacv1alpha1.JobStateFailed))
@@ -464,6 +469,24 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 			Expect(condition.Status).To(Equal(metav1.ConditionFalse))
 			Expect(condition.Message).To(ContainSubstring("no vpc_id artifact"))
 			Expect(provisioning.FindLatestJobByType(vnet.Status.ProvisioningJobs, osacv1alpha1.JobTypeProvision).State).To(Equal(osacv1alpha1.JobStateFailed))
+		})
+
+		It("should save the Netris VPC and shared L3 VNI", func() {
+			vnet.Annotations = map[string]string{osacImplementationStrategyAnnotation: "netris"}
+			vnet.Status.ProvisioningJobs = []osacv1alpha1.JobStatus{{
+				JobID: "netris-success", Type: osacv1alpha1.JobTypeProvision,
+				State: osacv1alpha1.JobStateRunning, ConfigVersion: testConfigVersion,
+			}}
+			mockProvider.getProvisionStatusFunc = func(_ context.Context, _ client.Object, id string) (provisioning.ProvisionStatus, error) {
+				return provisioning.ProvisionStatus{JobID: id, State: osacv1alpha1.JobStateSucceeded,
+					Outputs: map[string]any{"vpc_id": "netris-vpc", "l3_vni": "8192"}}, nil
+			}
+			_, err := reconciler.handleProvisioning(ctx, vnet)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vnet.Status.Phase).To(Equal(osacv1alpha1.VirtualNetworkPhaseReady))
+			Expect(vnet.Status.BackendNetworkID).To(Equal("netris-vpc"))
+			Expect(vnet.Status.L3VNI).To(Equal(int32(8192)))
+			Expect(vnet.Status.RouteTarget).To(Equal("0:8192"))
 		})
 
 		It("should set phase to Failed when job fails", func() {

@@ -214,16 +214,44 @@ def find_tenant_block(client, supernet):
     return blocks[0]["id"]
 
 
-def ensure_vpc(client, *, create):
+def normalize_l3_vni(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        vni = int(value)
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= vni <= 16777215:
+        return None
+    return vni
+
+
+def l3_vni_from_vpc(vpc):
+    return normalize_l3_vni(vpc.get("vniId", vpc.get("vni")))
+
+
+def validate_route_target(value, l3_vni):
+    return value == f"0:{l3_vni}"
+
+
+def ensure_vpc(client, *, create, l3_vni=None):
     p = client.params
     vpc_id = _stable_vpc_id(p["osac_tenant_id"], p["osac_virtual_network_id"], p["site_id"])
     vpc_name = "osac-" + p["osac_virtual_network_id"]
     labels = {"osacTenant": p["osac_tenant_id"], "osacVirtualNetworkId": p["osac_virtual_network_id"]}
+    expected_l3_vni = normalize_l3_vni(l3_vni)
+    if l3_vni is not None and expected_l3_vni is None:
+        raise NicoError("the parent VirtualNetwork L3 VNI is missing or invalid")
+    route_target = f"0:{expected_l3_vni}" if expected_l3_vni else None
     vpc = get_or_none(client, "tenant", "vpc/" + vpc_id)
     if vpc is None and create:
         body = {"id": vpc_id, "name": vpc_name, "siteId": p["site_id"],
                 "networkVirtualizationType": "FNN", "labels": labels,
                 "routingProfile": p["routing_profile"]}
+        if expected_l3_vni:
+            body.update(vniId=expected_l3_vni,
+                        routeTargetImport=route_target,
+                        routeTargetExport=route_target)
         try:
             client.request("tenant", "POST", "vpc", body)
         except NicoError as exc:
@@ -240,8 +268,19 @@ def ensure_vpc(client, *, create):
         raise NicoError("NICo VPC identity, owner, Site or FNN mode does not match the OSAC VirtualNetwork")
     if vpc.get("routingProfile") and vpc["routingProfile"] != p["routing_profile"]:
         raise NicoError("NICo VPC routing profile differs from the configured Site policy")
+    actual_l3_vni = l3_vni_from_vpc(vpc)
+    if actual_l3_vni is None:
+        raise NicoError("NICo VPC has no usable L3 VNI")
+    if expected_l3_vni is not None and actual_l3_vni != expected_l3_vni:
+        raise NicoError("NICo VPC L3 VNI differs from the parent VirtualNetwork")
+    for field in ("routeTargetImport", "routeTargetExport"):
+        if expected_l3_vni is not None and field not in vpc:
+            raise NicoError(f"NICo VPC is missing {field}")
+        if field in vpc and not validate_route_target(vpc.get(field), actual_l3_vni):
+            raise NicoError(f"NICo VPC {field} does not match route-target 0:{actual_l3_vni}")
 
-    return vpc_id
+    return dict(vpc, l3Vni=actual_l3_vni,
+                routeTarget=f"0:{actual_l3_vni}")
 
 
 def validate_subnet_block(client, ip_block_id, vn_cidr):

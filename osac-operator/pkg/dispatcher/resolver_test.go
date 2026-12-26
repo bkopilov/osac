@@ -69,6 +69,20 @@ func newK8sManagerConfigMap(name, managerName, capabilities string) *corev1.Conf
 	}
 }
 
+func newFNNManagerConfigMap(name, managerName, capabilities string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "osac",
+			Labels:    map[string]string{networkmanager.LabelFNNMember: "true"},
+		},
+		Data: map[string]string{
+			"name":         managerName,
+			"capabilities": capabilities,
+		},
+	}
+}
+
 var _ = Describe("Resolver", func() {
 	var (
 		ctx    context.Context
@@ -276,5 +290,102 @@ var _ = Describe("Resolver", func() {
 		Expect(networkmanager.IsManagerNotFound(err)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("resolving k8sManager"))
 		Expect(err.Error()).To(ContainSubstring("missing-k8s"))
+	})
+})
+
+var _ = Describe("SelectSubnetConsumerPlan", func() {
+	var (
+		ctx    context.Context
+		scheme *runtime.Scheme
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		scheme = runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+	})
+
+	newCombinedNetworkClassStub := func(fnnMember string) *stubNetworkClassClient {
+		return &stubNetworkClassClient{
+			getFunc: func(_ context.Context, _ string) (*dispatcher.NetworkClassManagers, error) {
+				return &dispatcher.NetworkClassManagers{
+					FabricManager: "netris",
+					K8sManager:    "cudn_evpn",
+					FNNMember:     fnnMember,
+				}, nil
+			},
+		}
+	}
+
+	It("returns the default plan for an empty consumer", func() {
+		defaultPlan := &dispatcher.DispatchPlan{
+			Targets: []dispatcher.DispatchTarget{
+				{Role: dispatcher.ManagerRoleFabric, Manager: networkmanager.Manager{Name: "netris"}},
+				{Role: dispatcher.ManagerRoleK8s, Manager: networkmanager.Manager{Name: "cudn_evpn"}},
+			},
+		}
+
+		plan, err := dispatcher.SelectSubnetConsumerPlan(ctx, nil, "", defaultPlan, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan).To(BeIdenticalTo(defaultPlan))
+	})
+
+	It("dispatches a NICo Subnet only to the FNN member", func() {
+		stub := newCombinedNetworkClassStub("nico")
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newFabricManagerConfigMap("fm-netris", "netris", "ipv4"),
+			newK8sManagerConfigMap("km-cudn-evpn", "cudn_evpn", "ipv4"),
+			newFNNManagerConfigMap("fm-nico", "nico", "ipv4"),
+		).Build()
+		disc, err := networkmanager.NewDiscovery(cl, "osac")
+		Expect(err).NotTo(HaveOccurred())
+
+		defaultPlan := &dispatcher.DispatchPlan{
+			Targets: []dispatcher.DispatchTarget{
+				{Role: dispatcher.ManagerRoleFabric, Manager: networkmanager.Manager{Name: "netris"}},
+				{Role: dispatcher.ManagerRoleK8s, Manager: networkmanager.Manager{Name: "cudn_evpn"}},
+			},
+		}
+		plan, err := dispatcher.SelectSubnetConsumerPlan(
+			ctx, dispatcher.NewResolver(stub, disc), "nc-combined", defaultPlan, "nico",
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Targets).To(HaveLen(1))
+		Expect(plan.Targets[0].Role).To(Equal(dispatcher.ManagerRoleFabric))
+		Expect(plan.Targets[0].Manager.Name).To(Equal("nico"))
+		Expect(plan.Targets[0].Manager.Type).To(Equal(networkmanager.FNNMember))
+	})
+
+	It("rejects a NICo Subnet when the FNN member is not configured", func() {
+		stub := newCombinedNetworkClassStub("")
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newFabricManagerConfigMap("fm-netris", "netris", "ipv4"),
+			newK8sManagerConfigMap("km-cudn-evpn", "cudn_evpn", "ipv4"),
+		).Build()
+		disc, err := networkmanager.NewDiscovery(cl, "osac")
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = dispatcher.SelectSubnetConsumerPlan(
+			ctx, dispatcher.NewResolver(stub, disc), "nc-combined", &dispatcher.DispatchPlan{}, "nico",
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no fnn_member"))
+	})
+
+	It("rejects an unsupported Subnet consumer", func() {
+		stub := newCombinedNetworkClassStub("nico")
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newFabricManagerConfigMap("fm-netris", "netris", "ipv4"),
+			newK8sManagerConfigMap("km-cudn-evpn", "cudn_evpn", "ipv4"),
+			newFNNManagerConfigMap("fm-nico", "nico", "ipv4"),
+		).Build()
+		disc, err := networkmanager.NewDiscovery(cl, "osac")
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = dispatcher.SelectSubnetConsumerPlan(
+			ctx, dispatcher.NewResolver(stub, disc), "nc-combined", &dispatcher.DispatchPlan{}, "unknown",
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("unsupported Subnet consumer"))
 	})
 })

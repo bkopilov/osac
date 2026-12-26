@@ -45,6 +45,27 @@ type SubnetSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == ''",message="IPv6 and dual-stack networking are not supported"
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="ipv6Cidr is immutable"
 	IPv6CIDR string `json:"ipv6Cidr,omitempty"`
+
+	// Consumer selects the manager that realizes this CIDR. Empty keeps the
+	// parent NetworkClass's default Subnet dispatch. Currently "nico" is
+	// supported and selects the NetworkClass's configured FNN member.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Enum="";nico
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="consumer is immutable"
+	Consumer string `json:"consumer,omitempty"`
+
+	// DPU is the NICo device that owns this prefix. Empty lets NICo select a DPU.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="dpu is immutable"
+	DPU string `json:"dpu,omitempty"`
+
+	// DeviceInstance is the zero-based NICo DPU instance on a multi-DPU host.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="deviceInstance is immutable"
+	DeviceInstance *int32 `json:"deviceInstance,omitempty"`
 }
 
 // SubnetPhaseType is a valid value for .status.phase

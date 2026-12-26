@@ -117,7 +117,7 @@ tenants: []
 fabricDomainInventory: {}
 
 # --- Network Manager Registration ---
-# ConfigMaps that register networking managers for the two-manager model.
+# ConfigMaps that register networking managers for the multi-manager model.
 # The operator discovers managers by selecting ConfigMaps with labels
 # osac.openshift.io/network-fabric-manager or osac.openshift.io/network-k8s-manager.
 networkManagers:
@@ -130,6 +130,14 @@ networkManagers:
   # eastWestEthernet publishes NetworkClass.capabilities.supports_east_west_ethernet;
   # the k8s manager need not advertise it. Set the corresponding
   # NetworkClass.spec.disable_capabilities field to true to suppress publication.
+  # FNN members are third-party BGP EVPN VTEPs. They are selected per Subnet by
+  # spec.consumer and do not replace the NetworkClass fabric_manager.
+  fnnMembers:
+    nico:
+      enabled: false
+      description: NICo FNN IPv4 VPC and Prefix lifecycle for DPU/HBN attachments.
+      capabilities:
+      - ipv4
   fabricManagers:
     netris:
       enabled: false

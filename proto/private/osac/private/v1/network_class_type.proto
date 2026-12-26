@@ -84,6 +84,12 @@ message NetworkClass {
   // fabric_manager or k8s_manager must be set.
   optional string k8s_manager = 11;
 
+  // Identifier of the FNN member that programs DPU/HBN routing for a selected
+  // Subnet. This is an additional fabric participant, not a replacement for
+  // fabric_manager. It is used only when a Subnet explicitly sets spec.consumer
+  // to this manager name.
+  optional string fnn_member = 13;
+
   // Desired configuration for this network class.
   NetworkClassSpec spec = 12;
 }

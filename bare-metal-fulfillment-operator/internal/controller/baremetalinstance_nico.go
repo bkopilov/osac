@@ -197,11 +197,16 @@ func (r *BareMetalInstanceReconciler) reconcileNicoBMaaSProvisioning(
 			return ctrl.Result{}, fmt.Errorf("NICo BMI requires AAP extra vars for the one-time create authorization")
 		}
 		vars := map[string]any{
-			"nico_bmaas_create_allowed":        true,
-			"nico_bmaas_operating_system_id":   operatingSystemID,
-			"nico_bmaas_expected_site_id":      bmi.Annotations["osac.openshift.io/placement-site-id"],
-			"nico_bmaas_vpc_realization_id":    bmi.Annotations["osac.openshift.io/vpc-realization-id"],
-			"nico_bmaas_prefix_realization_id": bmi.Annotations["osac.openshift.io/prefix-realization-id"],
+			"nico_bmaas_create_allowed":         true,
+			"nico_bmaas_operating_system_id":    operatingSystemID,
+			"nico_bmaas_expected_site_id":       bmi.Annotations["osac.openshift.io/placement-site-id"],
+			"nico_bmaas_vpc_realization_id":     bmi.Annotations["osac.openshift.io/vpc-realization-id"],
+			"nico_bmaas_prefix_realization_id":  bmi.Annotations["osac.openshift.io/prefix-realization-id"],
+			"nico_bmaas_target_device_id":       bmi.Spec.NetworkAttachments[0].Device,
+			"nico_bmaas_target_device_instance": int32(-1),
+		}
+		if bmi.Spec.NetworkAttachments[0].DeviceInstance != nil {
+			vars["nico_bmaas_target_device_instance"] = *bmi.Spec.NetworkAttachments[0].DeviceInstance
 		}
 		if pool := bmi.Annotations["osac.openshift.io/placement-nico-instance-type-id"]; pool != "" {
 			vars["nico_bmaas_instance_type_id"] = pool

@@ -285,6 +285,16 @@ func (r *SubnetReconciler) handleUpdate(ctx context.Context, subnet *v1alpha1.Su
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	plan, err = dispatcher.SelectSubnetConsumerPlan(
+		ctx,
+		r.Resolver,
+		vnet.Spec.NetworkClass,
+		plan,
+		subnet.Spec.Consumer,
+	)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	configuredK8sTarget := plan.K8sTarget()
 	k8sCleanupStrategy, staleTargetCheck, err := resolveK8sCleanupStrategy(subnet, configuredK8sTarget)
 	if err != nil {
@@ -784,8 +794,10 @@ func (r *SubnetReconciler) handleProvisioning(ctx context.Context, subnet *v1alp
 			fabricCallbacks.OnSuccess = func(status provisioning.ProvisionStatus) {
 				network := nicoNetworkStatus(status)
 				if network.SiteID == "" || network.TenantID == "" || network.VPCID == "" ||
-					network.VPCPrefixID == "" || network.IPBlockID == "" || network.ObservedCIDR != subnet.Spec.IPv4CIDR {
-					message := "NICo job returned incomplete or mismatched Prefix identity"
+					network.VPCPrefixID == "" || network.IPBlockID == "" ||
+					network.L3VNI == 0 || network.RouteTarget == "" ||
+					network.ObservedCIDR != subnet.Spec.IPv4CIDR {
+					message := "NICo job returned incomplete or mismatched Prefix, L3 VNI, or route-target identity"
 					job := provisioning.FindLatestJobByTypeAndTarget(subnet.Status.ProvisioningJobs, v1alpha1.JobTypeProvision, fabricName)
 					markInvalidNetworkJob(job, subnet.Status.DesiredConfigVersion, message)
 					onFailedFor(fabricName)(message)

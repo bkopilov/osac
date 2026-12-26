@@ -16,6 +16,7 @@ syntax = "proto3";
 package osac.private.v1;
 
 import "cleanapi/cleanapi.proto";
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "osac/private/v1/security_group_type.proto";
 import "osac/private/v1/subnet_type.proto";
@@ -39,6 +40,16 @@ message BareMetalNetworkAttachment {
   // Designates this attachment as the default gateway.
   // With a single attachment, omit primary or set primary: true; primary: false is rejected.
   optional bool primary = 4 [(google.api.field_behavior) = IMMUTABLE];
+
+  // NICo device (DPU) that must program this attachment. The selected Subnet
+  // may also pin a DPU; when both are set they must match.
+  optional string device = 5 [(google.api.field_behavior) = IMMUTABLE];
+
+  // Zero-based NICo device instance for multi-DPU hosts.
+  optional int32 device_instance = 6 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).int32.gte = 0
+  ];
 }
 
 // Run strategy for the bare metal instance.

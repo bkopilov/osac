@@ -244,20 +244,37 @@ func (r *VirtualNetworkReconciler) handleProvisioning(ctx context.Context, vnet 
 			OnFailed:      onProvisioningFailure,
 			OnOutputError: onProvisioningFailure,
 			OnSuccess: func(status provisioning.ProvisionStatus) {
+				vnis, err := provisioning.ParseFabricVNIs(status.Outputs)
+				if err != nil {
+					onInvalidOutput("AAP job returned an invalid L3 VNI artifact")
+					return
+				}
 				if vnet.Annotations[osacImplementationStrategyAnnotation] == "nico" {
 					network := nicoNetworkStatus(status)
-					if network.SiteID == "" || network.TenantID == "" || network.VPCID == "" {
-						onInvalidOutput("NICo job returned incomplete VPC identity")
+					if network.SiteID == "" || network.TenantID == "" || network.VPCID == "" ||
+						network.L3VNI == 0 || network.RouteTarget == "" {
+						onInvalidOutput("NICo job returned incomplete VPC, L3 VNI, or route-target identity")
 						return
 					}
 					vnet.Status.Nico = network
 					vnet.Status.BackendNetworkID = network.VPCID
+					vnet.Status.L3VNI = network.L3VNI
+					vnet.Status.RouteTarget = network.RouteTarget
 				} else if vnet.Annotations[osacImplementationStrategyAnnotation] == agentlessNetImplementationStrategy {
 					vnet.Status.BackendNetworkID = string(vnet.UID)
 				} else if backendID := outputString(status.Outputs, "vpc_id", "backend_network_id", "backendNetworkId"); backendID != "" {
 					vnet.Status.BackendNetworkID = backendID
+					if vnis.L3VNI != nil {
+						vnet.Status.L3VNI = *vnis.L3VNI
+						vnet.Status.RouteTarget = fmt.Sprintf("0:%d", *vnis.L3VNI)
+					}
 				} else if vnet.Status.BackendNetworkID == "" && vnet.Annotations[osacImplementationStrategyAnnotation] == netrisFabricManager {
 					onInvalidOutput("AAP job succeeded but returned no vpc_id artifact for the Netris VirtualNetwork")
+					return
+				}
+				if vnet.Annotations[osacImplementationStrategyAnnotation] == netrisFabricManager &&
+					(vnet.Status.L3VNI == 0 || vnet.Status.RouteTarget == "") {
+					onInvalidOutput("AAP job succeeded but returned no valid l3_vni artifact for the Netris VirtualNetwork")
 					return
 				}
 				vnet.Status.Phase = v1alpha1.VirtualNetworkPhaseReady
@@ -284,7 +301,7 @@ func markInvalidNetworkJob(job *v1alpha1.JobStatus, version, message string) {
 }
 
 func nicoNetworkStatus(status provisioning.ProvisionStatus) *v1alpha1.NicoNetworkStatus {
-	return &v1alpha1.NicoNetworkStatus{
+	network := &v1alpha1.NicoNetworkStatus{
 		SiteID:       outputString(status.Outputs, "nico_site_id"),
 		TenantID:     outputString(status.Outputs, "nico_tenant_id"),
 		VPCID:        outputString(status.Outputs, "vpc_id"),
@@ -292,6 +309,15 @@ func nicoNetworkStatus(status provisioning.ProvisionStatus) *v1alpha1.NicoNetwor
 		IPBlockID:    outputString(status.Outputs, "ip_block_id"),
 		ObservedCIDR: outputString(status.Outputs, "observed_cidr"),
 	}
+	vnis, err := provisioning.ParseFabricVNIs(status.Outputs)
+	if err == nil && vnis.L3VNI != nil {
+		network.L3VNI = *vnis.L3VNI
+		network.RouteTarget = fmt.Sprintf("0:%d", *vnis.L3VNI)
+	}
+	if routeTarget := outputString(status.Outputs, "nico_route_target", "route_target", "routeTarget"); routeTarget != "" {
+		network.RouteTarget = routeTarget
+	}
+	return network
 }
 
 // handleDelete processes VirtualNetwork deletion
