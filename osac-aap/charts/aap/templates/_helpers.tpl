@@ -68,6 +68,7 @@ shared controller connection fields.
 {{- define "osac-aap.netrisConfig" -}}
 {{- $netris := .netris | default dict -}}
 {{- $creds := $netris.credentials | default dict -}}
+{{- $requireNicoFNN := eq (.fnnMember | default "") "nico" -}}
 {{- $validateCerts := true -}}
 {{- if hasKey $netris "validateCerts" -}}
 {{- $validateCerts = $netris.validateCerts -}}
@@ -79,6 +80,7 @@ shared controller connection fields.
   "NETRIS_SITE_ID" ($netris.siteId | default "" | toString)
   "NETRIS_TENANT_ID" ($netris.tenantId | default "" | toString)
   "NETRIS_TENANT_NAME" ($netris.tenantName | default "")
+  "NETRIS_REQUIRE_NICO_FNN" ($requireNicoFNN | toString)
 -}}
 {{- if .cluster -}}
 {{- $_ := set $derived "NETWORK_CLASS" "netris" -}}

@@ -31,7 +31,10 @@
       "NETRIS.controller_url",
       "netris-controller-url",
       "ValidateCerts",
-      "Netris_CA_Path"
+      "Netris_CA_Path",
+      "require_nico_fnn",
+      "netris_require_nico_fnn",
+      "NETRIS_REQUIRE_NICO_FNN"
     ]
   },
   "policy_version": "v1",
@@ -62,6 +65,15 @@
       ],
       "canonical_environment": "NETRIS_CA_PATH",
       "name": "ca_path"
+    },
+    {
+      "aliases": [
+        "require_nico_fnn",
+        "netris_require_nico_fnn",
+        "NETRIS_REQUIRE_NICO_FNN"
+      ],
+      "canonical_environment": "NETRIS_REQUIRE_NICO_FNN",
+      "name": "require_nico_fnn"
     }
   ]
 }

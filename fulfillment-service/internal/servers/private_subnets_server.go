@@ -464,6 +464,10 @@ func (s *PrivateSubnetsServer) validateSubnet(ctx context.Context,
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.dpu': requires spec.device_instance to be set")
 	}
+	if spec.HasDeviceInstance() && spec.GetDeviceInstance() != 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.device_instance': only 0, the primary NICo device instance, is supported")
+	}
 	if spec.GetConsumer() != "nico" && (spec.GetDpu() != "" || spec.HasDeviceInstance()) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"fields 'spec.dpu' and 'spec.device_instance': require spec.consumer to be 'nico'")

@@ -128,6 +128,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if c.args.dpu != "" && c.args.deviceInstance < 0 {
 		return fmt.Errorf("--dpu requires a non-negative --device-instance")
 	}
+	if c.args.deviceInstance > 0 {
+		return fmt.Errorf("--device-instance must be 0; only the primary NICo device instance is supported")
+	}
 
 	conn, err := c.settings.Connect(ctx, cmd.Flags())
 	if err != nil {
@@ -206,7 +209,7 @@ To create a dual-stack subnet:
 To create a NICo FNN Subnet pinned to one DPU:
 
 {{ bt 3 }}shell
-{{ binary }} create subnet --name my-subnet --virtual-network vnet-abc123 --ipv4-cidr 10.0.1.0/24 --consumer nico --dpu dpu-1 --device-instance 0
+{{ binary }} create subnet --name my-subnet --virtual-network vnet-abc123 --ipv4-cidr 10.0.1.0/24 --consumer nico --dpu 'MT43244 BlueField-3 integrated ConnectX-7 network controller' --device-instance 0
 {{ bt 3 }}
 `
 
@@ -234,10 +237,12 @@ to select the NetworkClass FNN member. Empty keeps the default dispatch.
 `
 
 const dpuFlagHelp = `
-_ID_ - NICo DPU that owns this Subnet prefix.
+_DEVICE_ - NICo device model that owns this Subnet prefix. This is the NICo
+device name, not an OSAC DPU ID.
 `
 
 const deviceInstanceFlagHelp = `
-_INDEX_ - Zero-based NICo DPU instance on a multi-DPU host. Required with
+_INDEX_ - NICo DPU instance on a multi-DPU host. Only {{ bt }}0{{ bt }}, the
+primary device instance, is currently supported. Required with
 {{ bt }}--dpu{{ bt }}.
 `

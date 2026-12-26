@@ -65,6 +65,7 @@ def test_virtual_network_exports_vpc_id_and_l3_vni_as_aap_job_artifacts() -> Non
         "data": {
             "vpc_id": "{{ vpc_id | int }}",
             "l3_vni": "{{ vn_l3_vni | string }}",
+            "route_target": "{{ vn_route_target | default('') }}",
         },
         "per_host": False,
         "aggregate": False,

@@ -236,6 +236,11 @@ var _ = Describe("SubnetFeedbackController", func() {
 				},
 				Status: v1alpha1.SubnetStatus{
 					Phase: v1alpha1.SubnetPhaseFailed,
+					Conditions: []metav1.Condition{{
+						Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+						Reason: "CreateFailed", Message: "NICo rejected the subnet create",
+						LastTransitionTime: metav1.Now(),
+					}},
 				},
 			}
 			Expect(k8sClient.Create(ctx, cr)).To(Succeed())
@@ -250,6 +255,7 @@ var _ = Describe("SubnetFeedbackController", func() {
 
 			Expect(mockServer.updates).To(HaveLen(1))
 			Expect(mockServer.updates[0].GetStatus().GetState()).To(Equal(privatev1.SubnetState_SUBNET_STATE_FAILED))
+			Expect(mockServer.updates[0].GetStatus().GetMessage()).To(Equal("NICo rejected the subnet create"))
 		})
 
 		It("should sync backendNetworkId to database message field", func() {

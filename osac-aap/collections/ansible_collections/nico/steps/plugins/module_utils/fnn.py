@@ -196,6 +196,24 @@ def check_network_overlap(network, uid, created, peers):
             raise NicoError(f"VirtualNetwork CIDR {network} overlaps an existing VirtualNetwork")
 
 
+def check_subnet_overlap(network, uid, created, peers):
+    """Reject a Subnet that overlaps an older Subnet in the same parent."""
+    for peer in peers:
+        metadata = peer.get("metadata") or {}
+        peer_spec = peer.get("spec") or {}
+        if (metadata.get("uid") == uid or metadata.get("deletionTimestamp") or
+                (peer.get("status") or {}).get("phase") == "Failed" or
+                not peer_spec.get("virtualNetwork")):
+            continue
+        try:
+            other = ip_network(peer_spec.get("ipv4Cidr", ""), strict=True)
+        except ValueError:
+            continue
+        if other.version == network.version and other.overlaps(network) and \
+                (metadata.get("creationTimestamp", ""), metadata.get("uid", "")) < (created, uid):
+            raise NicoError("Subnet CIDR overlaps an existing Subnet in this VirtualNetwork")
+
+
 def find_tenant_block(client, supernet):
     """Return the tenant IP Block that the provider allocated for the supernet."""
     p = client.params
@@ -227,7 +245,19 @@ def normalize_l3_vni(value):
 
 
 def l3_vni_from_vpc(vpc):
-    return normalize_l3_vni(vpc.get("vniId", vpc.get("vni")))
+    return normalize_l3_vni(vpc.get("vni"))
+
+
+def route_target_entry(l3_vni):
+    return {"asn": 0, "vni": l3_vni}
+
+
+def expected_routing_profile_overrides(l3_vni):
+    target = route_target_entry(l3_vni)
+    return {
+        "routeTargetImports": [target],
+        "routeTargetsOnExports": [target],
+    }
 
 
 def validate_route_target(value, l3_vni):
@@ -242,16 +272,14 @@ def ensure_vpc(client, *, create, l3_vni=None):
     expected_l3_vni = normalize_l3_vni(l3_vni)
     if l3_vni is not None and expected_l3_vni is None:
         raise NicoError("the parent VirtualNetwork L3 VNI is missing or invalid")
-    route_target = f"0:{expected_l3_vni}" if expected_l3_vni else None
     vpc = get_or_none(client, "tenant", "vpc/" + vpc_id)
     if vpc is None and create:
         body = {"id": vpc_id, "name": vpc_name, "siteId": p["site_id"],
                 "networkVirtualizationType": "FNN", "labels": labels,
                 "routingProfile": p["routing_profile"]}
         if expected_l3_vni:
-            body.update(vniId=expected_l3_vni,
-                        routeTargetImport=route_target,
-                        routeTargetExport=route_target)
+            body["vni"] = expected_l3_vni
+            body["routingProfileOverrides"] = expected_routing_profile_overrides(expected_l3_vni)
         try:
             client.request("tenant", "POST", "vpc", body)
         except NicoError as exc:
@@ -273,14 +301,18 @@ def ensure_vpc(client, *, create, l3_vni=None):
         raise NicoError("NICo VPC has no usable L3 VNI")
     if expected_l3_vni is not None and actual_l3_vni != expected_l3_vni:
         raise NicoError("NICo VPC L3 VNI differs from the parent VirtualNetwork")
-    for field in ("routeTargetImport", "routeTargetExport"):
-        if expected_l3_vni is not None and field not in vpc:
-            raise NicoError(f"NICo VPC is missing {field}")
-        if field in vpc and not validate_route_target(vpc.get(field), actual_l3_vni):
-            raise NicoError(f"NICo VPC {field} does not match route-target 0:{actual_l3_vni}")
+    actual_overrides = vpc.get("routingProfileOverrides")
+    if expected_l3_vni is not None:
+        expected_overrides = expected_routing_profile_overrides(actual_l3_vni)
+        if not isinstance(actual_overrides, dict):
+            raise NicoError("NICo VPC is missing routingProfileOverrides")
+        for field, expected in expected_overrides.items():
+            if actual_overrides.get(field) != expected:
+                raise NicoError(f"NICo VPC {field} does not match route-target 0:{actual_l3_vni}")
 
     return dict(vpc, l3Vni=actual_l3_vni,
-                routeTarget=f"0:{actual_l3_vni}")
+                routeTarget=f"0:{actual_l3_vni}",
+                routingProfileOverrides=actual_overrides)
 
 
 def validate_subnet_block(client, ip_block_id, vn_cidr):

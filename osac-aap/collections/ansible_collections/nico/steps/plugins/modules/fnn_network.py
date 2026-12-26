@@ -8,7 +8,8 @@ from urllib.parse import quote
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.nico.steps.plugins.module_utils.fnn import (
     NicoClient, NicoError, NicoHTTPError, _named_prefixes, _stable_vpc_id,
-    check_network_overlap, ensure_prefix, ensure_vpc, find_tenant_block, get_or_none,
+    _list,
+    check_network_overlap, check_subnet_overlap, ensure_prefix, ensure_vpc, find_tenant_block, get_or_none,
     validate_route_target, validate_subnet_block, validate_vn_cidr,
 )
 
@@ -55,6 +56,13 @@ options:
     type: list
     elements: dict
     default: []
+  peer_subnets:
+    description:
+      - Subnet resources in the same VirtualNetwork, to reject an overlapping
+        Subnet.
+    type: list
+    elements: dict
+    default: []
 """
 
 
@@ -74,7 +82,7 @@ def remove(client, path, obj):
         time.sleep(client.params["poll_interval"])
 
 
-def reconcile(client, kind, state, saved, parent=None, peers=None):
+def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=None):
     p = client.params
     parent = parent or {}
     vpc_id = _stable_vpc_id(p["osac_tenant_id"], p["osac_virtual_network_id"], p["site_id"])
@@ -101,6 +109,7 @@ def reconcile(client, kind, state, saved, parent=None, peers=None):
         vpc = ensure_vpc(client, create=True, l3_vni=parent.get("l3Vni"))
         identity.update(l3Vni=vpc["l3Vni"], routeTarget=vpc["routeTarget"])
         subnet = validate_subnet_block(client, identity["ipBlockId"], parent["observedCidr"])
+        check_subnet_overlap(subnet, p["osac_resource_uid"], p["osac_resource_created"], peer_subnets or [])
         identity["vpcPrefixId"] = ensure_prefix(client, vpc_id, identity["ipBlockId"], subnet,
                                                 saved.get("vpcPrefixId"))
         return identity
@@ -142,6 +151,8 @@ def reconcile(client, kind, state, saved, parent=None, peers=None):
                        or prefix.get("prefix") != p["osac_subnet_cidr"]):
             raise NicoError("refusing to remove a prefix with different ownership or CIDR")
         remove(client, path, prefix)
+        if vpc is not None and not _list(client, "tenant", "vpc-prefix", vpcId=vpc_id):
+            remove(client, vpc_path, vpc)
     return {}
 
 
@@ -152,6 +163,7 @@ def main():
         "state": {"type": "str", "choices": ["present", "absent"], "required": True},
         "parent_network": {"type": "dict", "default": {}},
         "peer_networks": {"type": "list", "elements": "dict", "default": []},
+        "peer_subnets": {"type": "list", "elements": "dict", "default": []},
     })
     resource = module.params["resource"]
     kind, state = module.params["kind"], module.params["state"]
@@ -173,7 +185,9 @@ def main():
         if kind == "Subnet":
             env.update(osac_virtual_network_id=resource["spec"]["virtualNetwork"],
                        osac_subnet_id=labels["osac.openshift.io/subnet-uuid"],
-                       osac_subnet_cidr=resource["spec"]["ipv4Cidr"])
+                       osac_subnet_cidr=resource["spec"]["ipv4Cidr"],
+                       osac_resource_uid=metadata["uid"],
+                       osac_resource_created=metadata["creationTimestamp"])
         else:
             env.update(osac_virtual_network_id=labels["osac.openshift.io/virtualnetwork-uuid"],
                        osac_virtual_network_cidr=resource["spec"]["ipv4Cidr"],
@@ -182,7 +196,8 @@ def main():
         if any(not value for key, value in env.items() if key not in ("allow_http", "token_host")):
             raise NicoError("NICo provider configuration or resource identity is incomplete")
         identity = reconcile(NicoClient(env), kind, state, resource.get("status", {}).get("nico") or {},
-                             module.params["parent_network"], module.params["peer_networks"])
+                             module.params["parent_network"], module.params["peer_networks"],
+                             module.params["peer_subnets"])
         module.exit_json(network=identity)
     except (KeyError, NicoError) as error:
         module.fail_json(msg=str(error))

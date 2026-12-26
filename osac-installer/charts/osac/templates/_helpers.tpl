@@ -264,6 +264,7 @@ its two instance-group manifests.
 {{- define "osac.netrisConfig" -}}
 {{- $netris := .netris | default dict -}}
 {{- $creds := $netris.credentials | default dict -}}
+{{- $requireNicoFNN := eq (.fnnMember | default "") "nico" -}}
 {{- $validateCerts := true -}}
 {{- if hasKey $netris "validateCerts" -}}
 {{- $validateCerts = $netris.validateCerts -}}
@@ -275,6 +276,7 @@ its two instance-group manifests.
   "NETRIS_SITE_ID" ($netris.siteId | default "" | toString)
   "NETRIS_TENANT_ID" ($netris.tenantId | default "" | toString)
   "NETRIS_TENANT_NAME" ($netris.tenantName | default "")
+  "NETRIS_REQUIRE_NICO_FNN" ($requireNicoFNN | toString)
 -}}
 {{- if .cluster -}}
 {{- $_ := set $derived "NETWORK_CLASS" "netris" -}}
@@ -346,10 +348,10 @@ facade vs low-level surface mismatches).
 {{- if not $netExpertAap -}}
 {{- if $netrisEnabled -}}
 {{- $creds := $netris.credentials | default dict -}}
-{{- $derived := include "osac.netrisConfig" (dict "netris" $netris "cluster" true) | fromYaml -}}
+{{- $derived := include "osac.netrisConfig" (dict "netris" $netris "cluster" true "fnnMember" $networking.fnnMember) | fromYaml -}}
 {{/* Match the AAP chart: facade values win unless expertOverrides.aap is enabled. */}}
 {{- $cfCfg = merge $derived $cfCfg -}}
-{{- $nfDerived := include "osac.netrisConfig" (dict "netris" $netris "cluster" false) | fromYaml -}}
+{{- $nfDerived := include "osac.netrisConfig" (dict "netris" $netris "cluster" false "fnnMember" $networking.fnnMember) | fromYaml -}}
 {{- $nfCfg = merge $nfDerived $nfCfg -}}
 {{- if $creds.password }}
 {{- $cfSec = merge (dict "NETRIS_PASSWORD" $creds.password) $cfSec -}}
@@ -369,6 +371,7 @@ facade vs low-level surface mismatches).
   "NETRIS_SITE_ID"
   "NETRIS_TENANT_ID"
   "NETRIS_TENANT_NAME"
+  "NETRIS_REQUIRE_NICO_FNN"
 -}}
 {{- range $netrisConfigFields }}
   {{- $cfVal := index $cfCfg . | default "" | toString -}}

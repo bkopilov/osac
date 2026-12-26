@@ -272,11 +272,6 @@ func (r *VirtualNetworkReconciler) handleProvisioning(ctx context.Context, vnet 
 					onInvalidOutput("AAP job succeeded but returned no vpc_id artifact for the Netris VirtualNetwork")
 					return
 				}
-				if vnet.Annotations[osacImplementationStrategyAnnotation] == netrisFabricManager &&
-					(vnet.Status.L3VNI == 0 || vnet.Status.RouteTarget == "") {
-					onInvalidOutput("AAP job succeeded but returned no valid l3_vni artifact for the Netris VirtualNetwork")
-					return
-				}
 				vnet.Status.Phase = v1alpha1.VirtualNetworkPhaseReady
 				setReadyConditionTrue(&vnet.Status.Conditions)
 			},

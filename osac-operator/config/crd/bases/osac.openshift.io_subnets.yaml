@@ -67,9 +67,11 @@ spec:
                 - message: consumer is immutable
                   rule: self == oldSelf
               deviceInstance:
-                description: DeviceInstance is the zero-based NICo DPU instance on
-                  a multi-DPU host.
+                description: |-
+                  DeviceInstance is the NICo DPU instance. Only the primary instance, 0,
+                  is currently supported.
                 format: int32
+                maximum: 0
                 minimum: 0
                 type: integer
                 x-kubernetes-validations:

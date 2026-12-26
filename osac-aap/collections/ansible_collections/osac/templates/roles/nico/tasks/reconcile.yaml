@@ -61,6 +61,20 @@
   register: nico_parent
   when: nico_kind == 'Subnet'
 
+# Every Subnet in a VirtualNetwork must reserve a disjoint CIDR, even when a
+# resource was created directly in Kubernetes rather than through the API.
+- name: Read sibling Subnets for overlap validation
+  kubernetes.core.k8s_info:
+    api_version: osac.openshift.io/v1alpha1
+    kind: Subnet
+    namespace: "{{ nico_resource.metadata.namespace }}"
+    label_selectors:
+      - "osac.openshift.io/virtualnetwork-uuid={{ nico_live.resources[0].spec.virtualNetwork }}"
+  register: nico_peer_subnets
+  when:
+    - nico_kind == 'Subnet'
+    - nico_state == 'present'
+
 - name: Check the parent VirtualNetwork owner and NICo IP Block
   ansible.builtin.assert:
     that:
@@ -87,6 +101,7 @@
               routeTarget=nico_parent.resources[0].status.routeTarget | default(''))
          if nico_parent.resources | default([]) | length == 1 else {} }}
     peer_networks: "{{ nico_peers.resources | default([]) }}"
+    peer_subnets: "{{ nico_peer_subnets.resources | default([]) }}"
   register: nico_result
   when: nico_state == 'present' or 'osac.openshift.io/nico-provider-scope' in nico_live.resources[0].metadata.annotations
 

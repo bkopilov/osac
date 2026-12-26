@@ -73,6 +73,10 @@
     vpc_lookup_id: "{{ vpc_id }}"
     vpc_tenant_id: "{{ netris_tenant_id }}"
 
+- name: Resolve whether this Netris VPC must support NICo FNN
+  ansible.builtin.set_fact:
+    netris_require_nico_route_targets: "{{ lookup('env', 'NETRIS_REQUIRE_NICO_FNN') | default('false', true) | bool }}"
+
 - name: Validate the Netris VPC L3 VNI
   ansible.builtin.assert:
     that:
@@ -85,15 +89,41 @@
     fail_msg: >-
       Netris VPC '{{ vn_name }}' did not return a usable L3 VNI. Expected a decimal
       value between 1 and 16777215 in the VPC vni field.
+  when: netris_require_nico_route_targets | bool
+
+- name: Resolve the Netris VPC route-target lists
+  ansible.builtin.set_fact:
+    vn_route_target_imports: "{{ (netris_vpc.routeTargets | default({})).import | default([]) }}"
+    vn_route_target_exports: "{{ (netris_vpc.routeTargets | default({})).export | default([]) }}"
+
+- name: Validate the Netris VPC route-targets
+  ansible.builtin.assert:
+    that:
+      - vn_route_target_imports | length > 0
+      - vn_route_target_exports | length > 0
+      - vn_route_target_imports | selectattr('value', 'equalto', '0:' ~ vn_l3_vni) | list | length > 0
+      - vn_route_target_exports | selectattr('value', 'equalto', '0:' ~ vn_l3_vni) | list | length > 0
+    fail_msg: >-
+      Netris VPC '{{ vn_name }}' must import and export route-target
+      0:{{ vn_l3_vni }} for NICo FNN. Netris returned
+      {{ vn_route_target_imports | map(attribute='value') | list | default([]) }} imports and
+      {{ vn_route_target_exports | map(attribute='value') | list | default([]) }} exports.
+  when: netris_require_nico_route_targets | bool
 
 - name: Export the Netris L3 VNI
   ansible.builtin.set_fact:
     vn_l3_vni: "{{ netris_vpc.vni | string | trim | int }}"
+
+- name: Export the validated Netris route-target
+  ansible.builtin.set_fact:
+    vn_route_target: "0:{{ vn_l3_vni }}"
+  when: netris_require_nico_route_targets | bool
 
 - name: Export VirtualNetwork VPC ID
   ansible.builtin.set_stats:
     data:
       vpc_id: "{{ vpc_id | int }}"
       l3_vni: "{{ vn_l3_vni | string }}"
+      route_target: "{{ vn_route_target | default('') }}"
     per_host: false
     aggregate: false

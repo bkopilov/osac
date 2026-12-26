@@ -48,6 +48,7 @@ class FakeClient:
         self.params = parameters
         self.vpc = None
         self.prefix = None
+        self.prefixes = []
         self.posts = []
         self.deletes = []
         self.blocks = {
@@ -71,16 +72,20 @@ class FakeClient:
         if method == "DELETE":
             self.deletes.append(path.split("/", 1)[0])
             if path.startswith("vpc-prefix/"):
-                self.prefix = None
+                prefix_id = path.split("/", 1)[1]
+                self.prefixes = [prefix for prefix in self.prefixes if prefix["id"] != prefix_id]
+                self.prefix = self.prefixes[-1] if self.prefixes else None
             elif path.startswith("vpc/"):
-                assert self.prefix is None
+                assert not self.prefixes
                 self.vpc = None
             return 204, None
         if method == "GET" and path.startswith("vpc-prefix?"):
-            return 200, [self.prefix] if self.prefix else []
+            return 200, self.prefixes
         if method == "GET" and path.startswith("vpc-prefix/"):
-            if self.prefix:
-                return 200, self.prefix
+            prefix_id = path.split("/", 1)[1]
+            matches = [prefix for prefix in self.prefixes if prefix["id"] == prefix_id]
+            if matches:
+                return 200, matches[0]
             raise nico.NicoHTTPError(404, "not found")
         if method == "GET" and path.startswith("vpc/"):
             if self.vpc:
@@ -90,9 +95,11 @@ class FakeClient:
             self.posts.append((path, body))
             self.vpc = {
                 **body,
-                "vniId": 8192,
-                "routeTargetImport": "0:8192",
-                "routeTargetExport": "0:8192",
+                "vni": body.get("vni", 8192),
+                "routingProfileOverrides": body.get("routingProfileOverrides", {
+                    "routeTargetImports": [{"asn": 0, "vni": 8192}],
+                    "routeTargetsOnExports": [{"asn": 0, "vni": 8192}],
+                }),
                 "tenantId": "nico-tenant-id",
                 "status": "Ready",
             }
@@ -100,6 +107,7 @@ class FakeClient:
         if method == "POST" and path == "vpc-prefix":
             self.posts.append((path, body))
             self.prefix = {**body, "id": "prefix-id", "siteId": "site-id", "status": "Ready"}
+            self.prefixes = [self.prefix]
             return 201, self.prefix
         raise AssertionError((scope, method, path, body))
 
@@ -212,12 +220,54 @@ def test_creates_exact_prefix_once_and_reuses_it():
         "vpcId": client.vpc["id"], "ipBlockId": "tenant-block-id", "prefix": "10.182.1.16/28"}
 
 
+def test_explicit_l3_vni_uses_the_nico_vpc_contract():
+    from ansible_collections.nico.steps.plugins.module_utils import fnn
+
+    client = FakeClient(params())
+
+    vpc = fnn.ensure_vpc(client, create=True, l3_vni=8192)
+
+    assert vpc["l3Vni"] == 8192
+    assert vpc["routeTarget"] == "0:8192"
+    assert client.posts[0][1]["vni"] == 8192
+    assert client.posts[0][1]["routingProfileOverrides"] == {
+        "routeTargetImports": [{"asn": 0, "vni": 8192}],
+        "routeTargetsOnExports": [{"asn": 0, "vni": 8192}],
+    }
+
+
+def test_nico_only_vpc_does_not_require_routing_profile_overrides():
+    from ansible_collections.nico.steps.plugins.module_utils import fnn
+
+    client = FakeClient(params())
+
+    vpc = fnn.ensure_vpc(client, create=True)
+    client.vpc.pop("routingProfileOverrides")
+
+    result = fnn.ensure_vpc(client, create=False)
+
+    assert result["l3Vni"] == vpc["l3Vni"]
+    assert result["routeTarget"] == f"0:{vpc['l3Vni']}"
+
+
 def test_subnet_outside_its_virtual_network_is_rejected_before_any_create():
     client = FakeClient(params(osac_subnet_cidr="10.182.2.0/28"))
     vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
 
     with pytest.raises(nico.NicoError, match="outside its VirtualNetwork CIDR 10.182.1.0/24"):
         manager().reconcile(client, "Subnet", "present", {}, vpc)
+    assert [path for path, _ in client.posts] == ["vpc"]
+
+
+def test_subnet_overlap_rejects_an_older_peer_before_prefix_create():
+    client = FakeClient(params())
+    vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
+    older = peer("older", "10.182.1.16/29", "2026-12-10T09:00:00Z")
+    older["spec"]["virtualNetwork"] = client.params["osac_virtual_network_id"]
+
+    with pytest.raises(nico.NicoError, match="Subnet CIDR overlaps an existing Subnet"):
+        manager().reconcile(client, "Subnet", "present", {}, vpc, peer_subnets=[older])
+
     assert [path for path, _ in client.posts] == ["vpc"]
 
 
@@ -340,14 +390,38 @@ def test_fabric_manager_owns_each_resource_lifecycle():
         fnn.reconcile(client, "Subnet", "absent", dict(subnet, siteId="another-site"), vpc)
     # The parent can be gone on delete; the saved block still proves ownership.
     fnn.reconcile(client, "Subnet", "absent", subnet, {})
-    fnn.reconcile(client, "Subnet", "absent", subnet, {})
-    assert client.vpc
-    fnn.reconcile(client, "VirtualNetwork", "absent", vpc)
-    fnn.reconcile(client, "VirtualNetwork", "absent", vpc)
     assert client.vpc is None
-    # Deleting a VirtualNetwork never touches the provider's supernet block.
     assert client.deletes == ["vpc-prefix", "vpc"]
     assert set(client.blocks) == {"site-fabric-root", "tenant-block-id"}
+
+
+def test_deleting_one_of_multiple_prefixes_keeps_the_vpc():
+    client = FakeClient(params())
+    vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
+    subnet = manager().reconcile(client, "Subnet", "present", {}, vpc)
+    client.prefixes.append({
+        **client.prefix,
+        "id": "other-prefix-id",
+        "name": "osac-other-subnet",
+        "prefix": "10.182.1.32/28",
+    })
+    client.prefix = client.prefixes[-1]
+
+    manager().reconcile(client, "Subnet", "absent", subnet, vpc)
+
+    assert client.vpc is not None
+    assert [prefix["id"] for prefix in client.prefixes] == ["other-prefix-id"]
+
+
+def test_deleting_the_last_prefix_removes_the_vpc():
+    client = FakeClient(params())
+    vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
+    subnet = manager().reconcile(client, "Subnet", "present", {}, vpc)
+
+    manager().reconcile(client, "Subnet", "absent", subnet, vpc)
+
+    assert client.vpc is None
+    assert client.deletes == ["vpc-prefix", "vpc"]
 
 
 def test_virtual_network_from_an_earlier_release_can_be_deleted():

@@ -18,7 +18,8 @@ Validated combinations:
 
 Rejected combinations:
   - any use of removed keys provider / overlay
-  - fnnMember without fabricManager
+  - fnnMember with anything other than netris + cudn_evpn
+  - cudn_evpn with anything other than netris + nico
   - fabricManager netris without a netris config block
   - fabricManager vlan (reserved); cudn_net without CaaS/ci.steps is rejected by validateValues
   - unknown fabricManager / k8sManager values
@@ -56,7 +57,7 @@ Returns a dict with:
   {{- fail (printf "global.networking.fabricManager must be \"\", netris, nico, agentless_net, or cudn_net (got %q)" $fabricManager) -}}
 {{- end -}}
 {{- if not (has $k8sManager $allowedK8s) -}}
-  {{- fail (printf "global.networking.k8sManager must be \"\" or k8s_only (got %q)" $k8sManager) -}}
+  {{- fail (printf "global.networking.k8sManager must be \"\", k8s_only, or cudn_evpn (got %q)" $k8sManager) -}}
 {{- end -}}
 {{- if not (has $fnnMember $allowedFNN) -}}
   {{- fail (printf "global.networking.fnnMember must be \"\" or nico (got %q)" $fnnMember) -}}
@@ -66,6 +67,12 @@ Returns a dict with:
 {{- end -}}
 {{- if and (ne $fnnMember "") (eq $fnnMember $fabricManager) -}}
   {{- fail (printf "global.networking cannot use %q as both fabricManager and fnnMember" $fnnMember) -}}
+{{- end -}}
+{{- if and (ne $fnnMember "") (or (ne $fabricManager "netris") (ne $k8sManager "cudn_evpn")) -}}
+  {{- fail "global.networking.fnnMember=nico requires fabricManager=netris and k8sManager=cudn_evpn" -}}
+{{- end -}}
+{{- if and (eq $k8sManager "cudn_evpn") (or (ne $fabricManager "netris") (ne $fnnMember "nico")) -}}
+  {{- fail "global.networking.k8sManager=cudn_evpn requires fabricManager=netris and fnnMember=nico" -}}
 {{- end -}}
 {{- if and (eq $fabricManager "netris") (not $networking.netris) -}}
   {{- fail "global.networking.fabricManager=netris requires global.networking.netris configuration" -}}
@@ -154,6 +161,12 @@ Returns a dict with:
 {{- end -}}
 {{- if and (ne $effectiveFNN "") (eq $effectiveFNN $effectiveFabric) -}}
   {{- fail (printf "NetworkClass cannot use %q as both fabricManager and fnnMember" $effectiveFNN) -}}
+{{- end -}}
+{{- if and (ne $effectiveFNN "") (or (ne $effectiveFabric "netris") (ne $effectiveK8s "cudn_evpn")) -}}
+  {{- fail "NetworkClass fnnMember=nico requires fabricManager=netris and k8sManager=cudn_evpn" -}}
+{{- end -}}
+{{- if and (eq $effectiveK8s "cudn_evpn") (or (ne $effectiveFabric "netris") (ne $effectiveFNN "nico")) -}}
+  {{- fail "NetworkClass k8sManager=cudn_evpn requires fabricManager=netris and fnnMember=nico" -}}
 {{- end -}}
 {{- if and (ne $fabricManager "") (ne $effectiveFabric $fabricManager) -}}
   {{- fail (printf "global.networking.networkClass.fabricManager must be %s when fabricManager=%s (got %q)" $fabricManager $fabricManager $effectiveFabric) -}}

@@ -108,6 +108,7 @@ spec:
                       description: DeviceInstance is the zero-based NICo DPU instance
                         on a multi-DPU host.
                       format: int32
+                      maximum: 0
                       minimum: 0
                       type: integer
                       x-kubernetes-validations:

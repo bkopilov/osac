@@ -2765,15 +2765,15 @@
           ],
           "default": "k8s_only"
         },
-    "fnnMember": {
-      "type": "string",
-      "description": "Third-party FNN member. Supported: empty string or nico. Requires a non-empty fabricManager.",
-      "enum": [
-        "",
-        "nico"
-      ],
-      "default": ""
-    },
+        "fnnMember": {
+          "type": "string",
+          "description": "Third-party FNN member. Supported: empty string or nico. Requires fabricManager=netris and k8sManager=cudn_evpn.",
+          "enum": [
+            "",
+            "nico"
+          ],
+          "default": ""
+        },
         "netris": {
           "$ref": "#/$defs/networkingNetris"
         },
@@ -3090,6 +3090,59 @@
                 "maxLength": 0
               }
             }
+          }
+        }
+        ,
+        {
+          "if": {
+            "properties": {
+              "fnnMember": {
+                "const": "nico"
+              }
+            },
+            "required": [
+              "fnnMember"
+            ]
+          },
+          "then": {
+            "properties": {
+              "fabricManager": {
+                "const": "netris"
+              },
+              "k8sManager": {
+                "const": "cudn_evpn"
+              }
+            },
+            "required": [
+              "fabricManager",
+              "k8sManager"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "k8sManager": {
+                "const": "cudn_evpn"
+              }
+            },
+            "required": [
+              "k8sManager"
+            ]
+          },
+          "then": {
+            "properties": {
+              "fabricManager": {
+                "const": "netris"
+              },
+              "fnnMember": {
+                "const": "nico"
+              }
+            },
+            "required": [
+              "fabricManager",
+              "fnnMember"
+            ]
           }
         }
       ],

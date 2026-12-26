@@ -153,12 +153,12 @@ var _ = Describe("parseBareMetalNetworkAttachmentFlag", func() {
 
 	It("parses deterministic DPU placement fields", func() {
 		got, err := parseBareMetalNetworkAttachmentFlag(
-			"subnet=s1,device=dpu-1,device-instance=1",
+			"subnet=s1,device=MT43244 BlueField-3 integrated ConnectX-7 network controller,device-instance=0",
 		)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got.GetDevice()).To(Equal("dpu-1"))
+		Expect(got.GetDevice()).To(Equal("MT43244 BlueField-3 integrated ConnectX-7 network controller"))
 		Expect(got.HasDeviceInstance()).To(BeTrue())
-		Expect(got.GetDeviceInstance()).To(Equal(int32(1)))
+		Expect(got.GetDeviceInstance()).To(Equal(int32(0)))
 	})
 
 	It("requires both DPU placement fields", func() {
@@ -172,6 +172,9 @@ var _ = Describe("parseBareMetalNetworkAttachmentFlag", func() {
 	It("rejects an invalid DPU instance index", func() {
 		_, err := parseBareMetalNetworkAttachmentFlag("subnet=s1,device=dpu-1,device-instance=-1")
 		Expect(err).To(MatchError(ContainSubstring("invalid --network-attachment device-instance")))
+
+		_, err = parseBareMetalNetworkAttachmentFlag("subnet=s1,device=dpu-1,device-instance=1")
+		Expect(err).To(MatchError(ContainSubstring("only the primary NICo device instance is supported")))
 	})
 
 	DescribeTable("when input is invalid it should error",

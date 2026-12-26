@@ -45,10 +45,11 @@ message BareMetalNetworkAttachment {
   // may also pin a DPU; when both are set they must match.
   optional string device = 5 [(google.api.field_behavior) = IMMUTABLE];
 
-  // Zero-based NICo device instance for multi-DPU hosts.
+  // NICo device instance for multi-DPU hosts. Only the primary instance, 0,
+  // is currently supported.
   optional int32 device_instance = 6 [
     (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).int32.gte = 0
+    (buf.validate.field).int32.lte = 0
   ];
 }
 

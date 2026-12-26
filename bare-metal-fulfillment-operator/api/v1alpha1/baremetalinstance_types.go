@@ -76,6 +76,7 @@ type BareMetalNetworkAttachment struct {
 	// DeviceInstance is the zero-based NICo DPU instance on a multi-DPU host.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=0
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="deviceInstance is immutable"
 	DeviceInstance *int32 `json:"deviceInstance,omitempty"`
 }

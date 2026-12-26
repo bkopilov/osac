@@ -20,6 +20,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	ctrl "sigs.k8s.io/controller-runtime"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
@@ -128,8 +129,13 @@ func syncSubnetPhase(ctx context.Context, obj *v1alpha1.Subnet, remote *privatev
 		remote.GetStatus().SetState(privatev1.SubnetState_SUBNET_STATE_PENDING)
 	case v1alpha1.SubnetPhaseFailed:
 		remote.GetStatus().SetState(privatev1.SubnetState_SUBNET_STATE_FAILED)
+		// The API promises the failure details in status.message.
+		if ready := apimeta.FindStatusCondition(obj.Status.Conditions, v1alpha1.ConditionReady); ready != nil && ready.Message != "" {
+			remote.GetStatus().SetMessage(sanitizeFeedbackText(ready.Message))
+		}
 	case v1alpha1.SubnetPhaseReady:
 		remote.GetStatus().SetState(privatev1.SubnetState_SUBNET_STATE_READY)
+		remote.GetStatus().ClearMessage()
 	case v1alpha1.SubnetPhaseDeleting:
 		remote.GetStatus().SetState(privatev1.SubnetState_SUBNET_STATE_DELETING)
 	default:
@@ -139,6 +145,9 @@ func syncSubnetPhase(ctx context.Context, obj *v1alpha1.Subnet, remote *privatev
 }
 
 func syncSubnetBackendNetworkID(obj *v1alpha1.Subnet, remote *privatev1.Subnet) {
+	if obj.Status.Phase == v1alpha1.SubnetPhaseFailed {
+		return
+	}
 	if obj.Status.Nico != nil {
 		remote.GetStatus().SetNicoSiteId(obj.Status.Nico.SiteID)
 		return

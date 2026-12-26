@@ -405,8 +405,8 @@ func parseBareMetalNetworkAttachmentFlag(s string) (*publicv1.BareMetalNetworkAt
 				return nil, fmt.Errorf("device-instance appears more than once in --network-attachment %q", prefix)
 			}
 			parsedDeviceInstance, err := strconv.Atoi(val)
-			if err != nil || parsedDeviceInstance < 0 {
-				return nil, fmt.Errorf("invalid --network-attachment device-instance %q (expected a non-negative integer)", val)
+			if err != nil || parsedDeviceInstance != 0 {
+				return nil, fmt.Errorf("invalid --network-attachment device-instance %q (expected 0; only the primary NICo device instance is supported)", val)
 			}
 			deviceInstance = parsedDeviceInstance
 			deviceInstanceSeen = true

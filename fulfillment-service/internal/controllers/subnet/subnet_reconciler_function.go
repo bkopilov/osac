@@ -421,6 +421,12 @@ func (t *task) setFailed(err error) {
 func (t *task) buildSpec() osacv1alpha1.SubnetSpec {
 	spec := osacv1alpha1.SubnetSpec{
 		VirtualNetwork: controllers.RefKeyStr(t.subnet.GetSpec().GetVirtualNetwork()),
+		Consumer:       t.subnet.GetSpec().GetConsumer(),
+		DPU:            t.subnet.GetSpec().GetDpu(),
+	}
+	if t.subnet.GetSpec().HasDeviceInstance() {
+		deviceInstance := t.subnet.GetSpec().GetDeviceInstance()
+		spec.DeviceInstance = &deviceInstance
 	}
 
 	// Add IPv4 CIDR if present:

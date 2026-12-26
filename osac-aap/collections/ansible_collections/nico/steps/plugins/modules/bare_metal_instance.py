@@ -84,13 +84,14 @@ options:
   target_device:
     type: str
     description:
-      - NICo DPU that must program the FNN interface. Required with
-        C(target_device_instance) for deterministic multi-DPU placement.
+      - NICo device model that must program the FNN interface. Required with
+        C(target_device_instance) for deterministic placement.
   target_device_instance:
     type: int
     default: -1
     description:
-      - Zero-based NICo DPU instance. Required when C(target_device) is set.
+      - NICo device instance. Only C(0), the primary instance, is supported.
+        Required when C(target_device) is set.
   subnet_id:
     type: str
   vpc_prefix_id:
@@ -194,6 +195,8 @@ def validate_target_device(params):
         raise NicoError("target_device_instance requires target_device")
     if device_instance < -1:
         raise NicoError("target_device_instance must be a non-negative integer")
+    if device and device_instance != 0:
+        raise NicoError("target_device_instance must be 0; only the primary NICo device instance is supported")
 
 
 def wait_for_instance(client, instance_id, timeout, interval, progress=None):

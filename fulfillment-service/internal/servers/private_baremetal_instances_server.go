@@ -1124,6 +1124,10 @@ func validateBareMetalNetworkAttachmentStructure(source string, attachments []*p
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"%snetwork_attachments[%d]: device requires device_instance", prefix, i)
 		}
+		if a.HasDeviceInstance() && a.GetDeviceInstance() != 0 {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"%snetwork_attachments[%d]: device_instance: only 0, the primary NICo device instance, is supported", prefix, i)
+		}
 	}
 	return nil
 }

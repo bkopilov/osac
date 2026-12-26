@@ -84,17 +84,17 @@ var _ = Describe("Create subnet", func() {
 			"--virtual-network", "vn-a",
 			"--ipv4-cidr", "10.0.1.0/24",
 			"--consumer", "nico",
-			"--dpu", "dpu-1",
-			"--device-instance", "1",
+			"--dpu", "MT43244 BlueField-3 integrated ConnectX-7 network controller",
+			"--device-instance", "0",
 		})
 
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(subnets.request).NotTo(BeNil())
 		spec := subnets.request.GetObject().GetSpec()
 		Expect(spec.GetConsumer()).To(Equal("nico"))
-		Expect(spec.GetDpu()).To(Equal("dpu-1"))
+		Expect(spec.GetDpu()).To(Equal("MT43244 BlueField-3 integrated ConnectX-7 network controller"))
 		Expect(spec.HasDeviceInstance()).To(BeTrue())
-		Expect(spec.GetDeviceInstance()).To(Equal(int32(1)))
+		Expect(spec.GetDeviceInstance()).To(Equal(int32(0)))
 	})
 
 	It("rejects a DPU instance without a DPU", func() {
@@ -117,10 +117,40 @@ var _ = Describe("Create subnet", func() {
 			"--name", "nico-subnet",
 			"--virtual-network", "vn-a",
 			"--ipv4-cidr", "10.0.1.0/24",
-			"--device-instance", "1",
+			"--device-instance", "0",
 		})
 
 		err = cmd.Execute()
 		Expect(err).To(MatchError("--device-instance requires --dpu"))
+	})
+
+	It("rejects a non-primary DPU instance", func() {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress("127.0.0.1:1")
+		settings.SetPlaintext(true)
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--name", "nico-subnet",
+			"--virtual-network", "vn-a",
+			"--ipv4-cidr", "10.0.1.0/24",
+			"--consumer", "nico",
+			"--dpu", "MT43244 BlueField-3 integrated ConnectX-7 network controller",
+			"--device-instance", "1",
+		})
+
+		err = cmd.Execute()
+		Expect(err).To(MatchError("--device-instance must be 0; only the primary NICo device instance is supported"))
 	})
 })

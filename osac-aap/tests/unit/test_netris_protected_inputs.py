@@ -32,6 +32,9 @@ PROTECTED_NAMES = (
     "ca_path",
     "netris_ca_path",
     "NETRIS_CA_PATH",
+    "require_nico_fnn",
+    "netris_require_nico_fnn",
+    "NETRIS_REQUIRE_NICO_FNN",
 )
 
 
@@ -79,6 +82,7 @@ def test_strip_protected_env_removes_aliases_but_preserves_other_values():
         "NETRIS_CONTROLLER_URL": "https://managed.example",
         "netris_controller_url": "https://override.example",
         "NETRIS_VALIDATE_CERTS": "false",
+        "NETRIS_REQUIRE_NICO_FNN": "true",
         "unrelated": "kept",
     }
 

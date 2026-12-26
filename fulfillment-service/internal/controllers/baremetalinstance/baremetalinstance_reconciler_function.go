@@ -970,8 +970,13 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 				SubnetRef:         controllers.RefKeyStr(att.GetSubnet()),
 				SecurityGroupRefs: secGroupRefs,
 				Interface:         att.GetInterface(),
+				Device:            att.GetDevice(),
 				Primary:           primary,
 			})
+			if att.HasDeviceInstance() {
+				deviceInstance := att.GetDeviceInstance()
+				networkAttachments[len(networkAttachments)-1].DeviceInstance = &deviceInstance
+			}
 		}
 	}
 	object.Spec.NetworkAttachments = networkAttachments
