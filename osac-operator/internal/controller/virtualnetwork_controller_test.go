@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -127,6 +128,118 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 			updatedVnet := &osacv1alpha1.VirtualNetwork{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: vnet.Name, Namespace: vnet.Namespace}, updatedVnet)).To(Succeed())
 			Expect(updatedVnet.Finalizers).To(ContainElement(osacVirtualNetworkFinalizer))
+		})
+
+		It("uses a durable launch claim for VirtualNetwork provisioning", func() {
+			launchIDs := []string{}
+			mockProvider.triggerProvisionFunc = func(ctx context.Context, _ client.Object) (*provisioning.ProvisionResult, error) {
+				launchIDs = append(launchIDs, provisioning.AAPJobLaunchIDFromContext(ctx))
+				return &provisioning.ProvisionResult{
+					JobID:        "claimed-vnet-job",
+					InitialState: osacv1alpha1.JobStatePending,
+				}, nil
+			}
+
+			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())
+			req := mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vnet.Name, Namespace: vnet.Namespace},
+			}}
+			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			stored := &osacv1alpha1.VirtualNetwork{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vnet), stored)).To(Succeed())
+			Expect(launchIDs).To(HaveLen(1))
+			Expect(launchIDs[0]).NotTo(BeEmpty())
+			Expect(stored.Annotations).NotTo(HaveKey(providerJobLaunchClaimAnnotation))
+			Expect(provisioning.FindLatestJobByType(stored.Status.ProvisioningJobs, osacv1alpha1.JobTypeProvision).JobID).To(Equal("claimed-vnet-job"))
+		})
+
+		It("does not launch a second VirtualNetwork job while a fresh claim is held", func() {
+			triggerCalls := 0
+			mockProvider.triggerProvisionFunc = func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+				triggerCalls++
+				return &provisioning.ProvisionResult{JobID: "duplicate-vnet-job"}, nil
+			}
+
+			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())
+			req := mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vnet.Name, Namespace: vnet.Namespace},
+			}}
+			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			stored := &osacv1alpha1.VirtualNetwork{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vnet), stored)).To(Succeed())
+			claim := &providerJobLaunchClaim{
+				ID:        "fresh-vnet-claim",
+				JobType:   osacv1alpha1.JobTypeProvision,
+				ClaimedAt: metav1.Now(),
+			}
+			encoded, err := json.Marshal(claim)
+			Expect(err).NotTo(HaveOccurred())
+			if stored.Annotations == nil {
+				stored.Annotations = map[string]string{}
+			}
+			stored.Annotations[providerJobLaunchClaimAnnotation] = string(encoded)
+			Expect(k8sClient.Update(ctx, stored)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(triggerCalls).To(Equal(0))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vnet), stored)).To(Succeed())
+			Expect(stored.Annotations).To(HaveKey(providerJobLaunchClaimAnnotation))
+		})
+
+		It("recovers a VirtualNetwork job from a stale launch claim", func() {
+			triggerCalls := 0
+			mockProvider.triggerProvisionFunc = func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+				triggerCalls++
+				return &provisioning.ProvisionResult{JobID: "duplicate-vnet-job"}, nil
+			}
+			mockProvider.findJobByLaunchIDFunc = func(
+				_ context.Context, _ client.Object, _ osacv1alpha1.JobType, launchID string,
+			) (provisioning.ProvisionStatus, bool, error) {
+				Expect(launchID).To(Equal("stale-vnet-claim"))
+				return provisioning.ProvisionStatus{
+					JobID:     "recovered-vnet-job",
+					State:     osacv1alpha1.JobStatePending,
+					StartTime: time.Now(),
+				}, true, nil
+			}
+
+			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())
+			req := mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vnet.Name, Namespace: vnet.Namespace},
+			}}
+			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			stored := &osacv1alpha1.VirtualNetwork{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vnet), stored)).To(Succeed())
+			claim := &providerJobLaunchClaim{
+				ID:        "stale-vnet-claim",
+				JobType:   osacv1alpha1.JobTypeProvision,
+				ClaimedAt: metav1.NewTime(time.Now().Add(-providerJobLaunchClaimTimeout - time.Second)),
+			}
+			encoded, err := json.Marshal(claim)
+			Expect(err).NotTo(HaveOccurred())
+			if stored.Annotations == nil {
+				stored.Annotations = map[string]string{}
+			}
+			stored.Annotations[providerJobLaunchClaimAnnotation] = string(encoded)
+			Expect(k8sClient.Update(ctx, stored)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(triggerCalls).To(Equal(0))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vnet), stored)).To(Succeed())
+			Expect(stored.Annotations).NotTo(HaveKey(providerJobLaunchClaimAnnotation))
+			Expect(provisioning.FindLatestJobByType(stored.Status.ProvisioningJobs, osacv1alpha1.JobTypeProvision).JobID).To(Equal("recovered-vnet-job"))
 		})
 
 		It("does not resubmit provisioning after an immutable network update is rejected and continues polling and deletion", func() {
@@ -352,6 +465,7 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 				}, nil
 			}
 
+			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())
 			result, err := reconciler.handleProvisioning(ctx, vnet)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(1 * time.Second))
@@ -617,6 +731,7 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 
 	Context("backoff on failure", func() {
 		It("should backoff when latest job failed with matching ConfigVersion", func() {
+			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())
 			vnet.Status.DesiredConfigVersion = testConfigVersion
 			vnet.Status.ProvisioningJobs = []osacv1alpha1.JobStatus{
 				{
@@ -628,6 +743,7 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 					ConfigVersion: testConfigVersion,
 				},
 			}
+			Expect(k8sClient.Status().Update(ctx, vnet)).To(Succeed())
 
 			result, err := reconciler.handleProvisioning(ctx, vnet)
 			Expect(err).NotTo(HaveOccurred())
@@ -643,6 +759,7 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 				}, nil
 			}
 
+			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())
 			vnet.Status.DesiredConfigVersion = testConfigVersionUpdated
 			vnet.Status.ProvisioningJobs = []osacv1alpha1.JobStatus{
 				{
@@ -654,6 +771,7 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 					ConfigVersion: testConfigVersion,
 				},
 			}
+			Expect(k8sClient.Status().Update(ctx, vnet)).To(Succeed())
 
 			result, err := reconciler.handleProvisioning(ctx, vnet)
 			Expect(err).NotTo(HaveOccurred())
@@ -1450,6 +1568,7 @@ type mockVirtualNetworkProvider struct {
 	triggerProvisionFunc                func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error)
 	getProvisionStatusFunc              func(ctx context.Context, resource client.Object, jobID string) (provisioning.ProvisionStatus, error)
 	getProvisionStatusWithExtraVarsFunc func(ctx context.Context, resource client.Object, jobID string) (provisioning.ProvisionStatusWithExtraVars, error)
+	findJobByLaunchIDFunc               func(ctx context.Context, resource client.Object, jobType osacv1alpha1.JobType, launchID string) (provisioning.ProvisionStatus, bool, error)
 	triggerDeprovisionFunc              func(ctx context.Context, resource client.Object, provisionJobs []osacv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error)
 	getDeprovisionStatusFunc            func(ctx context.Context, resource client.Object, jobID string) (provisioning.ProvisionStatus, error)
 }
@@ -1482,6 +1601,15 @@ func (m *mockVirtualNetworkProvider) GetProvisionStatusWithExtraVars(ctx context
 	}
 	status, err := m.GetProvisionStatus(ctx, resource, jobID)
 	return provisioning.ProvisionStatusWithExtraVars{ProvisionStatus: status}, err
+}
+
+func (m *mockVirtualNetworkProvider) FindJobByLaunchID(
+	ctx context.Context, resource client.Object, jobType osacv1alpha1.JobType, launchID string,
+) (provisioning.ProvisionStatus, bool, error) {
+	if m.findJobByLaunchIDFunc != nil {
+		return m.findJobByLaunchIDFunc(ctx, resource, jobType, launchID)
+	}
+	return provisioning.ProvisionStatus{}, false, nil
 }
 
 func (m *mockVirtualNetworkProvider) TriggerDeprovision(ctx context.Context, resource client.Object, provisionJobs []osacv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {

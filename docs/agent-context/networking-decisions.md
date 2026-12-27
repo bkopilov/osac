@@ -135,7 +135,10 @@ absence; only confirmed absence authorizes a fresh POST. Cleanup without a
 saved Instance ID discovers the Instance by its BMI-owned name and label. NICo
 polling retries transient connection and server failures until its deadline, and
 Subnet deletion removes an empty VPC only when no active sibling Subnet still
-uses the same VirtualNetwork.
+uses the same VirtualNetwork. VirtualNetwork provisioning persists a short-lived
+launch claim and correlates the AAP job by a stable launch ID, so an operator
+restart after AAP accepts a job recovers that job instead of launching a second
+fabric create.
 
 ## AgentlessNet ExternalIP implementation status
 

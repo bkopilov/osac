@@ -238,8 +238,19 @@ func (r *VirtualNetworkReconciler) handleProvisioning(ctx context.Context, vnet 
 		onProvisioningFailure(message)
 	}
 
-	return provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, vnet,
-		&provisioning.State{Jobs: &vnet.Status.ProvisioningJobs, DesiredConfigVersion: vnet.Status.DesiredConfigVersion},
+	state := &provisioning.State{Jobs: &vnet.Status.ProvisioningJobs, DesiredConfigVersion: vnet.Status.DesiredConfigVersion}
+	checkAPIServer := func() bool {
+		return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.APIReader, client.ObjectKeyFromObject(vnet), &v1alpha1.VirtualNetwork{}, func(obj client.Object) []v1alpha1.JobStatus {
+			return obj.(*v1alpha1.VirtualNetwork).Status.ProvisioningJobs
+		})
+	}
+	runCtx, claim, previousJobID, result, done, err := r.prepareVirtualNetworkProvisionLaunch(ctx, vnet, state, checkAPIServer)
+	if err != nil || done {
+		return result, err
+	}
+
+	result, err = provisioning.RunProvisioningLifecycle(runCtx, r.ProvisioningProvider, vnet,
+		state,
 		r.MaxJobHistory, r.StatusPollInterval,
 		&provisioning.PollCallbacks{
 			OnFailed:      onProvisioningFailure,
@@ -277,15 +288,69 @@ func (r *VirtualNetworkReconciler) handleProvisioning(ctx context.Context, vnet 
 				setReadyConditionTrue(&vnet.Status.Conditions)
 			},
 		},
-		func() bool {
-			return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.APIReader, client.ObjectKeyFromObject(vnet), &v1alpha1.VirtualNetwork{}, func(obj client.Object) []v1alpha1.JobStatus {
-				return obj.(*v1alpha1.VirtualNetwork).Status.ProvisioningJobs
-			})
-		},
+		checkAPIServer,
 		func() error {
-			return r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(vnet), vnet.Status)
+			return r.updateStatusWithRetry(runCtx, client.ObjectKeyFromObject(vnet), vnet.Status)
 		},
 	)
+	if err != nil || claim == nil {
+		return result, err
+	}
+	latestProvisionJob := provisioning.FindLatestJobByType(vnet.Status.ProvisioningJobs, v1alpha1.JobTypeProvision)
+	triggered := latestProvisionJob != nil && latestProvisionJob.JobID != previousJobID
+	if triggered {
+		if err := r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(vnet), vnet.Status); err != nil {
+			return result, err
+		}
+	}
+	if err := releaseProviderJobLaunchClaim(ctx, r.Client, r.APIReader, vnet, claim.ID); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func (r *VirtualNetworkReconciler) prepareVirtualNetworkProvisionLaunch(
+	ctx context.Context,
+	vnet *v1alpha1.VirtualNetwork,
+	state *provisioning.State,
+	checkAPIServer func() bool,
+) (context.Context, *providerJobLaunchClaim, string, ctrl.Result, bool, error) {
+	action, _ := provisioning.EvaluateAction(state, checkAPIServer)
+	if action != provisioning.Trigger && action != provisioning.Backoff {
+		return ctx, nil, "", ctrl.Result{}, false, nil
+	}
+	latest := provisioning.FindLatestJobByType(vnet.Status.ProvisioningJobs, v1alpha1.JobTypeProvision)
+	previousJobID := ""
+	if latest != nil {
+		previousJobID = latest.JobID
+	}
+	claim, acquired, resumed, err := acquireProviderJobLaunchClaim(
+		ctx, r.Client, r.APIReader, vnet, v1alpha1.JobTypeProvision, vnet.Status.DesiredConfigVersion,
+	)
+	if err != nil {
+		return ctx, nil, "", ctrl.Result{}, true, err
+	}
+	if !acquired {
+		return ctx, nil, "", ctrl.Result{RequeueAfter: r.StatusPollInterval}, true, nil
+	}
+	if resumed {
+		found, err := recoverProviderJobFromClaim(
+			ctx, r.ProvisioningProvider, vnet, claim, &vnet.Status.ProvisioningJobs, r.MaxJobHistory,
+		)
+		if err != nil {
+			return ctx, nil, "", ctrl.Result{}, true, err
+		}
+		if found {
+			if err := r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(vnet), vnet.Status); err != nil {
+				return ctx, nil, "", ctrl.Result{}, true, err
+			}
+			if err := releaseProviderJobLaunchClaim(ctx, r.Client, r.APIReader, vnet, claim.ID); err != nil {
+				return ctx, nil, "", ctrl.Result{}, true, err
+			}
+			return ctx, nil, "", ctrl.Result{RequeueAfter: r.StatusPollInterval}, true, nil
+		}
+	}
+	return provisioning.WithAAPJobLaunchID(ctx, claim.ID), claim, previousJobID, ctrl.Result{}, false, nil
 }
 
 func markInvalidNetworkJob(job *v1alpha1.JobStatus, version, message string) {
