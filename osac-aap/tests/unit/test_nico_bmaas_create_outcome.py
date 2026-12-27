@@ -124,6 +124,28 @@ def test_boot_timeout_after_create_reports_the_ids_to_release(fast_clock):
     assert progress == {"outcome": "Created", "instance_id": "instance-id", "machine_id": "machine-id"}
 
 
+def test_transient_polling_error_is_retried_until_ready(fast_clock):
+    client = with_instance(FakeClient(params("FNN", timeout=60, poll_interval=10),
+                                      interfaces=FNN_INTERFACES))
+    original = client.request
+    polls = [0]
+
+    def response(scope, method, resource, body=None):
+        if (method, resource) == ("GET", "instance/instance-id"):
+            polls[0] += 1
+            if polls[0] == 1:
+                raise nico.NicoTransientError("connection reset")
+        return original(scope, method, resource, body)
+
+    client.request = response
+    progress = {}
+
+    result = nico.ensure_present(client, progress)
+
+    assert result["status"] == "Ready"
+    assert polls == [2]
+
+
 def test_instance_error_after_create_reports_the_ids_to_release():
     client = with_instance(FakeClient(params("FNN"), interfaces=FNN_INTERFACES), status="Error")
     progress = {}

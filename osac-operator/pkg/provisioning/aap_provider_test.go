@@ -662,6 +662,22 @@ var _ = Describe("AAPProvider", func() {
 		Context("when job ID is invalid", func() {
 			BeforeEach(func() {
 				aapClient.getJobFunc = func(ctx context.Context, jobID string) (*aap.Job, error) {
+					return nil, &aap.NotFoundError{Resource: "job " + jobID}
+				}
+			})
+
+			It("treats a removed job as terminal failure", func() {
+				instance := &v1alpha1.ComputeInstance{}
+				status, err := provider.GetProvisionStatus(ctx, instance, "invalid")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(status.State).To(Equal(v1alpha1.JobStateFailed))
+				Expect(status.Message).To(Equal("AAP job was removed"))
+			})
+		})
+
+		Context("when a 404 is not typed as not found", func() {
+			BeforeEach(func() {
+				aapClient.getJobFunc = func(ctx context.Context, jobID string) (*aap.Job, error) {
 					return nil, errors.New("received non-success status code 404: job not found")
 				}
 			})

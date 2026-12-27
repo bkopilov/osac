@@ -476,6 +476,15 @@ func (p *AAPProvider) Name() string {
 func (p *AAPProvider) getJobStatus(ctx context.Context, jobID string) (ProvisionStatus, error) {
 	job, err := p.client.GetJob(ctx, jobID)
 	if err != nil {
+		var notFoundErr *aap.NotFoundError
+		if errors.As(err, &notFoundErr) {
+			return ProvisionStatus{
+				JobID:        jobID,
+				State:        v1alpha1.JobStateFailed,
+				Message:      "AAP job was removed",
+				ErrorDetails: notFoundErr.Error(),
+			}, nil
+		}
 		return ProvisionStatus{}, fmt.Errorf("failed to get job: %w", err)
 	}
 

@@ -20,6 +20,10 @@ class NicoHTTPError(NicoError):
         self.status = status
 
 
+class NicoTransientError(NicoError):
+    """A safe-to-retry NICo response, such as a timeout or server error."""
+
+
 class NicoClient:
     def __init__(self, params):
         self.params = params
@@ -52,7 +56,7 @@ class NicoClient:
             message = body.get("message", "request failed") if isinstance(body, dict) else "request failed"
             raise NicoHTTPError(exc.code, message) from exc
         except (URLError, TimeoutError) as exc:
-            raise NicoError("NICo request outcome is uncertain; inspect the Site before retrying") from exc
+            raise NicoTransientError("NICo request outcome is uncertain; inspect the Site before retrying") from exc
 
     def _token(self, scope):
         cached = self.tokens.get(scope)
@@ -72,7 +76,12 @@ class NicoClient:
         request.add_header("Content-Type", "application/x-www-form-urlencoded")
         if self.params["token_host"]:
             request.add_header("Host", self.params["token_host"])
-        _, response = self._open(request)
+        try:
+            _, response = self._open(request)
+        except NicoHTTPError as exc:
+            if exc.status >= 500:
+                raise NicoTransientError(str(exc)) from exc
+            raise
         if not isinstance(response, dict) or not response.get("access_token"):
             raise NicoError(f"{scope} token response has no access token")
         self.tokens[scope] = (response["access_token"], time.monotonic() + int(response.get("expires_in", 300)))
@@ -90,6 +99,8 @@ class NicoClient:
         try:
             return self._open(request)
         except NicoHTTPError as exc:
+            if exc.status >= 500:
+                raise NicoTransientError(str(exc)) from exc
             if exc.status == 401:
                 self.tokens.pop(scope, None)
                 request.remove_header("Authorization")
@@ -136,7 +147,13 @@ def _named_prefixes(client, vpc_id, name):
 def _wait_ready(client, kind, resource_id, timeout, interval):
     deadline = time.monotonic() + timeout
     while True:
-        obj = get_or_none(client, "tenant", kind + "/" + quote(resource_id, safe=""))
+        try:
+            obj = get_or_none(client, "tenant", kind + "/" + quote(resource_id, safe=""))
+        except NicoTransientError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(interval)
+            continue
         if obj is None:
             raise NicoError(f"NICo {kind} {resource_id} disappeared before Ready")
         if obj.get("status") == "Ready":
@@ -145,6 +162,24 @@ def _wait_ready(client, kind, resource_id, timeout, interval):
             raise NicoError(f"NICo {kind} {resource_id} reached {obj['status']}")
         if time.monotonic() >= deadline:
             raise NicoError(f"NICo {kind} {resource_id} did not reach Ready before timeout")
+        time.sleep(interval)
+
+
+def _wait_absent(client, kind, resource_id, timeout, interval):
+    deadline = time.monotonic() + timeout
+    path = kind + "/" + quote(resource_id, safe="")
+    while True:
+        try:
+            obj = get_or_none(client, "tenant", path)
+        except NicoTransientError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(interval)
+            continue
+        if obj is None:
+            return
+        if time.monotonic() >= deadline:
+            raise NicoError(f"NICo {kind} {resource_id} has not finished deleting")
         time.sleep(interval)
 
 
@@ -300,6 +335,9 @@ def ensure_vpc(client, *, create, l3_vni=None, enforce_route_targets=False, vpc_
     if l3_vni is not None and expected_l3_vni is None:
         raise NicoError("the parent VirtualNetwork L3 VNI is missing or invalid")
     vpc = get_or_none(client, "tenant", "vpc/" + vpc_id)
+    if vpc is not None and vpc.get("status") == "Deleting":
+        _wait_absent(client, "vpc", vpc_id, p["timeout"], p["poll_interval"])
+        vpc = None
     if vpc is None and create:
         body = {"id": vpc_id, "name": vpc_name, "siteId": p["site_id"],
                 "networkVirtualizationType": "FNN", "labels": labels,
@@ -369,6 +407,9 @@ def ensure_prefix(client, vpc_id, ip_block_id, subnet, expected_id=None):
         raise NicoError("multiple NICo VPC Prefixes match the OSAC Subnet")
     if expected_id and (not matches or matches[0].get("id") != expected_id):
         raise NicoError("NICo prefix differs from saved provider identity")
+    if len(matches) == 1 and matches[0].get("status") == "Deleting":
+        _wait_absent(client, "vpc-prefix", matches[0].get("id"), p["timeout"], p["poll_interval"])
+        matches = []
     if not matches:
         body = {"name": prefix_name, "vpcId": vpc_id,
                 "ipBlockId": ip_block_id, "prefix": str(subnet)}

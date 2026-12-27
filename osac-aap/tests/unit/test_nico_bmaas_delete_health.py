@@ -20,6 +20,9 @@ class FakeClient:
         self.params = {
             "instance_id": "instance-id",
             "machine_id": "machine-id",
+            "name": "osac-bmi-uid",
+            "bmi_uid": "bmi-uid",
+            "tenant_id": "nico-tenant-id",
             "timeout": 0,
             "poll_interval": 1,
         }
@@ -94,9 +97,79 @@ def test_delete_without_machine_releases_once_the_instance_is_gone():
     assert all(scope == "tenant" for scope, _, _ in client.calls)
 
 
-def test_delete_requires_the_instance_id():
+def test_transient_delete_polling_errors_are_retried(monkeypatch):
+    client = FakeClient(ready_machine([]))
+    client.params["timeout"] = 60
+    original = client.request
+    polls = [0]
+
+    def response(scope, method, resource, body=None):
+        if (scope, method, resource) == ("tenant", "GET", "instance/instance-id"):
+            polls[0] += 1
+            if polls[0] == 1:
+                raise nico.NicoTransientError("connection reset")
+        if (scope, method, resource) == ("provider", "GET", "machine/machine-id") and polls[0] == 2:
+            raise nico.NicoTransientError("connection reset")
+        return original(scope, method, resource, body)
+
+    client.request = response
+    now = [0.0]
+    monkeypatch.setattr(nico.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(nico.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+    result = nico.ensure_absent(client)
+
+    assert result["status"] == "Released"
+    assert polls == [3]
+
+
+def test_delete_without_the_saved_instance_id_finds_it_by_name_and_label():
     client = FakeClient(machine=None)
     client.params["instance_id"] = ""
+    client.params["machine_id"] = ""
+    client.params["name"] = "osac-bmi-uid"
+    client.params["bmi_uid"] = "bmi-uid"
 
-    with pytest.raises(nico.NicoError, match="saved Instance ID is required"):
+    def request(scope, method, resource, body=None):
+        if (scope, method, resource) == ("tenant", "GET", "instance?name=osac-bmi-uid"):
+            return 200, [{"id": "found-instance-id", "tenantId": "nico-tenant-id",
+                          "labels": {"osacBmiUid": "bmi-uid"}, "machineId": ""}]
+        if (scope, method, resource) == ("tenant", "GET", "instance/found-instance-id"):
+            raise nico.NicoHTTPError(404, "already deleted")
+        if (scope, method, resource) == ("tenant", "DELETE", "instance/found-instance-id"):
+            return 204, None
+        raise AssertionError(f"unexpected NICo request: {scope} {method} {resource}")
+
+    client.request = request
+
+    result = nico.ensure_absent(client)
+
+    assert result == {"changed": True, "instance_id": "found-instance-id",
+                      "machine_id": "", "status": "Released"}
+
+
+def test_delete_without_the_saved_instance_id_reports_absence():
+    client = FakeClient(machine=None)
+    client.params["instance_id"] = ""
+    client.params["machine_id"] = ""
+
+    def request(scope, method, resource, body=None):
+        if (scope, method, resource) == ("tenant", "GET", "instance?name=osac-bmi-uid"):
+            return 200, []
+        raise AssertionError(f"unexpected NICo request: {scope} {method} {resource}")
+
+    client.request = request
+
+    result = nico.ensure_absent(client)
+
+    assert result == {"changed": False, "instance_id": "", "machine_id": "",
+                      "status": "Released"}
+
+
+def test_delete_requires_a_name_when_the_instance_id_is_missing():
+    client = FakeClient(machine=None)
+    client.params["instance_id"] = ""
+    client.params["name"] = ""
+
+    with pytest.raises(nico.NicoError, match="saved Instance ID or Instance name"):
         nico.ensure_absent(client)

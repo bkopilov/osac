@@ -7,7 +7,8 @@ from urllib.parse import quote
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.nico.steps.plugins.module_utils.fnn import (
-    NicoClient, NicoError, NicoHTTPError, _named_prefixes, _stable_vpc_id,
+    NicoClient, NicoError, NicoHTTPError, NicoTransientError,
+    _named_prefixes, _stable_vpc_id,
     _list,
     check_network_overlap, check_subnet_overlap, ensure_prefix, ensure_vpc, find_tenant_block, get_or_none,
     validate_route_target, validate_subnet_block, validate_vpc_identity, validate_vn_cidr,
@@ -69,17 +70,56 @@ options:
 def remove(client, path, obj):
     if obj is None:
         return
-    if obj.get("status") != "Deleting":
-        try:
-            client.request("tenant", "DELETE", path)
-        except NicoHTTPError as error:
-            if error.status != 404:
-                raise
     deadline = time.monotonic() + client.params["timeout"]
-    while get_or_none(client, "tenant", path) is not None:
+    if obj.get("status") != "Deleting":
+        while True:
+            try:
+                client.request("tenant", "DELETE", path)
+                break
+            except NicoHTTPError as error:
+                if error.status != 404:
+                    raise
+                break
+            except NicoTransientError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(client.params["poll_interval"])
+    while True:
+        try:
+            if get_or_none(client, "tenant", path) is None:
+                return
+        except NicoTransientError:
+            if time.monotonic() >= deadline:
+                raise
         if time.monotonic() >= deadline:
             raise NicoError("NICo has not confirmed deletion")
         time.sleep(client.params["poll_interval"])
+
+
+def has_active_sibling_subnets(params, peer_subnets):
+    resource_uid = params["osac_resource_uid"]
+    parent = params["osac_virtual_network_id"]
+    for peer in peer_subnets or []:
+        metadata = peer.get("metadata") or {}
+        spec = peer.get("spec") or {}
+        if metadata.get("uid") == resource_uid:
+            continue
+        if metadata.get("deletionTimestamp"):
+            continue
+        if spec.get("virtualNetwork") == parent:
+            return True
+    return False
+
+
+def list_remaining_prefixes(client, vpc_id):
+    deadline = time.monotonic() + client.params["timeout"]
+    while True:
+        try:
+            return _list(client, "tenant", "vpc-prefix", vpcId=vpc_id)
+        except NicoTransientError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(client.params["poll_interval"])
 
 
 def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=None):
@@ -171,13 +211,17 @@ def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=
                        or prefix.get("prefix") != p["osac_subnet_cidr"]):
             raise NicoError("refusing to remove a prefix with different ownership or CIDR")
         remove(client, path, prefix)
-        if vpc is not None and not _list(client, "tenant", "vpc-prefix", vpcId=vpc_id):
-            parent_owns_vpc = "netrisOwned" not in parent and \
-                (vpc.get("labels") or {}).get("osacVpcOwner") == "virtualNetwork"
-            if "netrisOwned" in parent:
-                parent_owns_vpc = not bool(parent["netrisOwned"])
-            if not parent_owns_vpc:
-                remove(client, vpc_path, vpc)
+    if vpc is None:
+        return {}
+    remaining_prefixes = list_remaining_prefixes(client, vpc_id)
+    if remaining_prefixes is not None and not remaining_prefixes and \
+            not has_active_sibling_subnets(p, peer_subnets or []):
+        parent_owns_vpc = "netrisOwned" not in parent and \
+            (vpc.get("labels") or {}).get("osacVpcOwner") == "virtualNetwork"
+        if "netrisOwned" in parent:
+            parent_owns_vpc = not bool(parent["netrisOwned"])
+        if not parent_owns_vpc:
+            remove(client, vpc_path, vpc)
     return {}
 
 

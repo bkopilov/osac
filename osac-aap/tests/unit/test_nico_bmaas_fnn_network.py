@@ -550,6 +550,108 @@ def test_deleting_the_last_prefix_removes_the_vpc():
     assert client.deletes == ["vpc-prefix", "vpc"]
 
 
+def test_deleting_the_last_prefix_keeps_the_vpc_for_an_active_sibling():
+    client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
+    sibling = peer("sibling", "10.182.1.32/28", "2026-12-10T11:00:00Z", uid="sibling-uid")
+    sibling["spec"]["virtualNetwork"] = client.params["osac_virtual_network_id"]
+
+    manager().reconcile(client, "Subnet", "absent", subnet, parent, peer_subnets=[sibling])
+
+    assert client.vpc is not None
+    assert client.deletes == ["vpc-prefix"]
+
+
+def test_subnet_delete_removes_an_empty_vpc_even_without_a_prefix():
+    client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    manager().reconcile(client, "Subnet", "present", {}, parent)
+    assert client.vpc is not None
+    client.prefixes = []
+    client.prefix = None
+
+    manager().reconcile(client, "Subnet", "absent", {}, parent)
+
+    assert client.vpc is None
+    assert client.deletes == ["vpc"]
+
+
+def test_subnet_delete_retries_transient_prefix_checks_before_removing_vpc(monkeypatch):
+    client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    manager().reconcile(client, "Subnet", "present", {}, parent)
+    client.prefixes = []
+    client.prefix = None
+    original = client.request
+    checks = [0]
+
+    def request(scope, method, path, body=None):
+        if method == "GET" and path.startswith("vpc-prefix?") and "query=" not in path:
+            checks[0] += 1
+            if checks[0] == 1:
+                raise nico.NicoTransientError("connection reset")
+        return original(scope, method, path, body)
+
+    client.request = request
+    now = [0.0]
+    fnn = manager()
+    monkeypatch.setattr(fnn.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(fnn.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+    fnn.reconcile(client, "Subnet", "absent", {}, parent)
+
+    assert checks == [2]
+    assert client.vpc is None
+
+
+def test_subnet_delete_retries_a_transient_delete_request(monkeypatch):
+    client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
+    original = client.request
+    deletes = [0]
+
+    def request(scope, method, path, body=None):
+        if method == "DELETE" and path.startswith("vpc-prefix/"):
+            deletes[0] += 1
+            if deletes[0] == 1:
+                raise nico.NicoTransientError("connection reset")
+        return original(scope, method, path, body)
+
+    client.request = request
+    now = [0.0]
+    fnn = manager()
+    monkeypatch.setattr(fnn.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(fnn.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+    fnn.reconcile(client, "Subnet", "absent", subnet, parent)
+
+    assert deletes == [2]
+    assert client.vpc is None
+    assert client.deletes == ["vpc-prefix", "vpc"]
+
+
 def test_deleting_the_last_nico_only_prefix_keeps_the_parent_owned_vpc():
     client = FakeClient(params())
     vpc = manager().reconcile(client, "VirtualNetwork", "present", {})

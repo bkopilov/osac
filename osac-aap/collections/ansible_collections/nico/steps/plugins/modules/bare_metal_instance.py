@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from ansible_collections.nico.steps.plugins.module_utils.fnn import (
     _stable_vpc_id, NicoClient, NicoError, NicoHTTPError, get_or_none,
+    NicoTransientError,
 )
 import yaml
 from ansible.module_utils.basic import AnsibleModule
@@ -202,7 +203,13 @@ def validate_target_device(params):
 def wait_for_instance(client, instance_id, timeout, interval, progress=None):
     deadline = time.monotonic() + timeout
     while True:
-        instance = get_or_none(client, "tenant", instance_path(instance_id))
+        try:
+            instance = get_or_none(client, "tenant", instance_path(instance_id))
+        except NicoTransientError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(interval)
+            continue
         if instance is None:
             raise NicoError("Instance vanished while waiting for Ready")
         if progress is not None and instance.get("machineId"):
@@ -507,23 +514,71 @@ def ensure_present(client, progress=None):
 def ensure_absent(client):
     params = client.params
     instance_id, machine_id = params["instance_id"], params["machine_id"]
-    if not instance_id:
-        raise NicoError("saved Instance ID is required for safe delete")
-    instance = get_or_none(client, "tenant", instance_path(instance_id))
+    deadline = time.monotonic() + params["timeout"]
+    if instance_id:
+        while True:
+            try:
+                instance = get_or_none(client, "tenant", instance_path(instance_id))
+                break
+            except NicoTransientError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(params["poll_interval"])
+    else:
+        if not params["name"]:
+            raise NicoError("saved Instance ID or Instance name is required for safe delete")
+        while True:
+            try:
+                _, listed = client.request("tenant", "GET", "instance?name=" + quote(params["name"], safe=""))
+                break
+            except NicoTransientError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(params["poll_interval"])
+        matches = [item for item in listed
+                   if (item.get("labels") or {}).get("osacBmiUid") == params["bmi_uid"]]
+        if len(matches) > 1:
+            raise NicoError("multiple NICo Instances have this BMI UID label")
+        if matches:
+            instance = matches[0]
+            assert_owned(instance, params, machine_id)
+            instance_id = instance.get("id") or ""
+            if not instance_id:
+                raise NicoError("NICo Instance response has no ID")
+        else:
+            return {"changed": False, "instance_id": "", "machine_id": "", "status": "Released"}
     if instance is not None:
         assert_owned(instance, params, machine_id)
         if instance.get("status") not in ("Terminating", "Terminated"):
-            client.request("tenant", "DELETE", instance_path(instance_id))
+            while True:
+                try:
+                    client.request("tenant", "DELETE", instance_path(instance_id))
+                    break
+                except NicoTransientError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(params["poll_interval"])
     changed = instance is not None
-    deadline = time.monotonic() + params["timeout"]
     while True:
-        instance = get_or_none(client, "tenant", instance_path(instance_id))
+        try:
+            instance = get_or_none(client, "tenant", instance_path(instance_id))
+        except NicoTransientError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(params["poll_interval"])
+            continue
         if instance is None and not machine_id:
             # The create failed before NICo assigned a Machine, so the Instance
             # never held a tray and its absence completes the cleanup.
             return {"changed": changed, "instance_id": instance_id, "machine_id": "", "status": "Released"}
         if instance is None:
-            machine = get_or_none(client, "provider", machine_path(machine_id))
+            try:
+                machine = get_or_none(client, "provider", machine_path(machine_id))
+            except NicoTransientError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(params["poll_interval"])
+                continue
             if machine is None:
                 raise NicoError("saved Machine is absent from provider inventory")
             if machine.get("status") == "Ready" and machine.get("instanceId") is None:

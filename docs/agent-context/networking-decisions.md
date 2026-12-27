@@ -129,6 +129,13 @@ reconciliation validates subnet containment and overlap before VPC creation and
 cleans up only an empty VPC owned by that Subnet. The installer does not create
 the NICo AAP credential; administrators must provision it and associate it with
 the NICo network and BMaaS templates as documented by the installer profile.
+NICo BMaaS keeps the create POST single-authorized, but a failed or canceled
+create job is rerun without authorization to adopt an existing Instance or prove
+absence; only confirmed absence authorizes a fresh POST. Cleanup without a
+saved Instance ID discovers the Instance by its BMI-owned name and label. NICo
+polling retries transient connection and server failures until its deadline, and
+Subnet deletion removes an empty VPC only when no active sibling Subnet still
+uses the same VirtualNetwork.
 
 ## AgentlessNet ExternalIP implementation status
 

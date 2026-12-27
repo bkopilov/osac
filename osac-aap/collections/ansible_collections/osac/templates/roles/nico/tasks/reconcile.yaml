@@ -71,7 +71,6 @@
   register: nico_peer_subnets
   when:
     - nico_kind == 'Subnet'
-    - nico_state == 'present'
 
 - name: Check the parent VirtualNetwork owner and NICo IP Block
   ansible.builtin.assert:
