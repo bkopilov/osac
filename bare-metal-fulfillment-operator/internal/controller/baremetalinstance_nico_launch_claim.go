@@ -24,11 +24,12 @@ const (
 type nicoProviderJobLaunchClaim struct {
 	ID        string             `json:"id"`
 	JobType   opv1alpha1.JobType `json:"jobType"`
+	Target    string             `json:"target"`
 	ClaimedAt metav1.Time        `json:"claimedAt"`
 }
 
 func (r *BareMetalInstanceReconciler) acquireNicoProviderJobLaunchClaim(
-	ctx context.Context, bmi *v1alpha1.BareMetalInstance,
+	ctx context.Context, bmi *v1alpha1.BareMetalInstance, jobTarget string,
 ) (*nicoProviderJobLaunchClaim, bool, bool, error) {
 	var (
 		claim    *nicoProviderJobLaunchClaim
@@ -49,6 +50,7 @@ func (r *BareMetalInstanceReconciler) acquireNicoProviderJobLaunchClaim(
 		}
 		if existing != nil {
 			if existing.JobType != opv1alpha1.JobTypeProvision ||
+				existing.Target != jobTarget ||
 				time.Now().Before(existing.ClaimedAt.Add(nicoProviderJobLaunchClaimTimeout)) {
 				claim = existing
 				return nil
@@ -60,6 +62,7 @@ func (r *BareMetalInstanceReconciler) acquireNicoProviderJobLaunchClaim(
 			claim = &nicoProviderJobLaunchClaim{
 				ID:        string(uuid.NewUUID()),
 				JobType:   opv1alpha1.JobTypeProvision,
+				Target:    jobTarget,
 				ClaimedAt: metav1.Now(),
 			}
 		}
@@ -92,8 +95,9 @@ func (r *BareMetalInstanceReconciler) triggerNicoProvisionWithLaunchClaim(
 	bmi *v1alpha1.BareMetalInstance,
 	trigger provisioning.ProvisioningProviderWithExtraVars,
 	vars map[string]any,
+	jobTarget string,
 ) (*provisioning.ProvisionResult, *nicoProviderJobLaunchClaim, bool, error) {
-	claim, acquired, resumed, err := r.acquireNicoProviderJobLaunchClaim(ctx, bmi)
+	claim, acquired, resumed, err := r.acquireNicoProviderJobLaunchClaim(ctx, bmi, jobTarget)
 	if err != nil {
 		return nil, nil, true, err
 	}
@@ -112,7 +116,19 @@ func (r *BareMetalInstanceReconciler) triggerNicoProvisionWithLaunchClaim(
 			return nil, nil, true, nil
 		}
 		if !acquired {
-			return nil, nil, true, nil
+			if claim.Target == jobTarget || time.Now().Before(claim.ClaimedAt.Add(nicoProviderJobLaunchClaimTimeout)) {
+				return nil, nil, true, nil
+			}
+			if err := r.releaseNicoProviderJobLaunchClaim(ctx, bmi, claim.ID); err != nil {
+				return nil, nil, true, err
+			}
+			claim, acquired, resumed, err = r.acquireNicoProviderJobLaunchClaim(ctx, bmi, jobTarget)
+			if err != nil {
+				return nil, nil, true, err
+			}
+			if !acquired || resumed {
+				return nil, nil, true, nil
+			}
 		}
 	}
 	runCtx := provisioning.WithAAPJobLaunchID(ctx, claim.ID)
@@ -189,7 +205,7 @@ func (r *BareMetalInstanceReconciler) recoverNicoProviderJobFromClaim(
 		State:     status.State,
 		Message:   status.MessageWithDetails(),
 		Timestamp: timestamp,
-		Target:    "nico-launch",
+		Target:    claim.Target,
 	}, provisioning.DefaultMaxJobHistory)
 	return true, nil
 }

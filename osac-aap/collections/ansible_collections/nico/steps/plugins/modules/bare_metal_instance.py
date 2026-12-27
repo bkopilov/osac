@@ -559,6 +559,10 @@ def ensure_absent(client):
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(params["poll_interval"])
+                except NicoHTTPError as error:
+                    if error.status != 404:
+                        raise
+                    break
     changed = instance is not None
     while True:
         try:

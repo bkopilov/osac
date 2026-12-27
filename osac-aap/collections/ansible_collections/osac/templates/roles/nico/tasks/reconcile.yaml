@@ -12,8 +12,11 @@
     nico_scope: "{{ [lookup('env', 'NICO_BMAAS_API_URL'), lookup('env', 'NICO_BMAAS_TENANT_ORG'), lookup('env', 'NICO_BMAAS_TENANT_ID'), lookup('env', 'NICO_BMAAS_SITE_ID')] | join('|') }}"
     nico_saved_scope: >-
       {{ (nico_live.resources[0].metadata.annotations | default({})).get('osac.openshift.io/nico-provider-scope', '') }}
+
+- name: Identify whether the saved provider scope is legacy
+  ansible.builtin.set_fact:
     nico_legacy_scope: >-
-      {{ nico_scope != nico_saved_scope and nico_saved_scope.split('|')[:4] | join('|') == nico_scope }}
+      {{ nico_scope != nico_saved_scope and nico_scope == ((nico_saved_scope.split('|'))[:4] | join('|')) }}
 
 - name: Check resource identity and existing scope
   ansible.builtin.assert:

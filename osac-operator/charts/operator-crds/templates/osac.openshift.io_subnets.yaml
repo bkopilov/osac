@@ -65,10 +65,6 @@ spec:
                 - ""
                 - nico
                 type: string
-                x-kubernetes-validations:
-                - message: consumer is immutable
-                  optionalOldSelf: true
-                  rule: 'oldSelf.hasValue() ? self == oldSelf.value() : self == '''''
               deviceInstance:
                 description: |-
                   DeviceInstance is the NICo DPU instance. Only the primary instance, 0,
@@ -77,18 +73,10 @@ spec:
                 maximum: 0
                 minimum: 0
                 type: integer
-                x-kubernetes-validations:
-                - message: deviceInstance is immutable
-                  optionalOldSelf: true
-                  rule: 'oldSelf.hasValue() ? self == oldSelf.value() : self == 0'
               dpu:
                 description: DPU is the NICo device that owns this prefix. Empty lets
                   NICo select a DPU.
                 type: string
-                x-kubernetes-validations:
-                - message: dpu is immutable
-                  optionalOldSelf: true
-                  rule: 'oldSelf.hasValue() ? self == oldSelf.value() : self == '''''
               ipv4Cidr:
                 description: IPv4CIDR is the required canonical IPv4 CIDR block for
                   this subnet.
@@ -123,6 +111,12 @@ spec:
             x-kubernetes-validations:
             - message: spec is immutable after creation
               rule: self == oldSelf
+            - message: consumer, dpu, and deviceInstance are immutable
+              rule: has(self.consumer) == has(oldSelf.consumer) && (!has(self.consumer)
+                || self.consumer == oldSelf.consumer) && has(self.dpu) == has(oldSelf.dpu)
+                && (!has(self.dpu) || self.dpu == oldSelf.dpu) && has(self.deviceInstance)
+                == has(oldSelf.deviceInstance) && (!has(self.deviceInstance) || self.deviceInstance
+                == oldSelf.deviceInstance)
           status:
             description: status defines the observed state of Subnet
             properties:

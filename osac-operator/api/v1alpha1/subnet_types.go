@@ -22,6 +22,7 @@ import (
 
 // SubnetSpec defines the desired state of Subnet
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="has(self.consumer) == has(oldSelf.consumer) && (!has(self.consumer) || self.consumer == oldSelf.consumer) && has(self.dpu) == has(oldSelf.dpu) && (!has(self.dpu) || self.dpu == oldSelf.dpu) && has(self.deviceInstance) == has(oldSelf.deviceInstance) && (!has(self.deviceInstance) || self.deviceInstance == oldSelf.deviceInstance)",message="consumer, dpu, and deviceInstance are immutable"
 type SubnetSpec struct {
 	// VirtualNetwork is the ID of the parent VirtualNetwork
 	// +kubebuilder:validation:Required
@@ -52,13 +53,11 @@ type SubnetSpec struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Enum="";nico
-	// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() ? self == oldSelf.value() : self == ''",message="consumer is immutable",optionalOldSelf=true
 	Consumer string `json:"consumer,omitempty"`
 
 	// DPU is the NICo device that owns this prefix. Empty lets NICo select a DPU.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() ? self == oldSelf.value() : self == ''",message="dpu is immutable",optionalOldSelf=true
 	DPU string `json:"dpu,omitempty"`
 
 	// DeviceInstance is the NICo DPU instance. Only the primary instance, 0,
@@ -66,7 +65,6 @@ type SubnetSpec struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=0
-	// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() ? self == oldSelf.value() : self == 0",message="deviceInstance is immutable",optionalOldSelf=true
 	DeviceInstance *int32 `json:"deviceInstance,omitempty"`
 }
 

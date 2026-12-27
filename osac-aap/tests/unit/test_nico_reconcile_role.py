@@ -1,4 +1,5 @@
 import subprocess
+import os
 from pathlib import Path
 
 import yaml
@@ -63,15 +64,84 @@ def test_provider_scope_accepts_the_legacy_ip_block_scope() -> None:
     scope_task = next(
         task for task in tasks if task.get("name") == "Identify the provider scope used for retries and cleanup"
     )
+    legacy_scope_task = next(
+        task for task in tasks if task.get("name") == "Identify whether the saved provider scope is legacy"
+    )
     check_task = next(task for task in tasks if task.get("name") == "Check resource identity and existing scope")
     persist_task = next(
         task for task in tasks if task.get("name") == "Persist provider scope before the first provider write"
     )
 
     assert "NICO_BMAAS_IP_BLOCK_ID" not in scope_task["ansible.builtin.set_fact"]["nico_scope"]
-    assert "nico_legacy_scope" in scope_task["ansible.builtin.set_fact"]
+    assert "nico_legacy_scope" not in scope_task["ansible.builtin.set_fact"]
+    assert list(legacy_scope_task["ansible.builtin.set_fact"]) == ["nico_legacy_scope"]
     assert "nico_saved_scope == '' or nico_saved_scope == nico_scope or nico_legacy_scope" in check_task["ansible.builtin.assert"]["that"]
     assert "nico_saved_scope == '' or nico_legacy_scope" in persist_task["when"]
+
+
+def test_legacy_scope_fact_is_evaluable(tmp_path) -> None:
+    tasks = yaml.safe_load(ROLE_TASKS.read_text(encoding="utf-8"))
+    scope_task = next(
+        task for task in tasks if task.get("name") == "Identify the provider scope used for retries and cleanup"
+    )
+    legacy_scope_task = next(
+        task for task in tasks if task.get("name") == "Identify whether the saved provider scope is legacy"
+    )
+    playbook_path = tmp_path / "evaluate-nico-scope.yaml"
+    playbook_path.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "gather_facts": False,
+                    "vars": {
+                        "nico_live": {
+                            "resources": [
+                                {
+                                    "metadata": {
+                                        "annotations": {
+                                            "osac.openshift.io/nico-provider-scope": (
+                                                "https://old|org|tenant|site|old-block"
+                                            )
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "tasks": [
+                        scope_task,
+                        legacy_scope_task,
+                        {
+                            "name": "Check legacy scope",
+                            "ansible.builtin.assert": {"that": ["nico_legacy_scope"]},
+                        },
+                    ],
+                }
+            ],
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "NICO_BMAAS_API_URL": "https://old",
+            "NICO_BMAAS_TENANT_ORG": "org",
+            "NICO_BMAAS_TENANT_ID": "tenant",
+            "NICO_BMAAS_SITE_ID": "site",
+        }
+    )
+    result = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", "-c", "local", str(playbook_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_role_expressions_select_siblings_and_parent_ownership(tmp_path) -> None:

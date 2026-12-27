@@ -123,6 +123,32 @@ def test_transient_delete_polling_errors_are_retried(monkeypatch):
     assert polls == [3]
 
 
+def test_delete_treats_a_lost_delete_response_as_already_deleted():
+    client = FakeClient(ready_machine([]))
+    instance_gets = [0]
+
+    def request(scope, method, resource, body=None):
+        if (scope, method, resource) == ("tenant", "GET", "instance/instance-id"):
+            instance_gets[0] += 1
+            if instance_gets[0] == 1:
+                return 200, {"id": "instance-id", "tenantId": "nico-tenant-id",
+                             "machineId": "machine-id", "status": "Ready",
+                             "labels": {"osacBmiUid": "bmi-uid"}}
+            raise nico.NicoHTTPError(404, "already deleted")
+        if (scope, method, resource) == ("tenant", "DELETE", "instance/instance-id"):
+            raise nico.NicoHTTPError(404, "delete response was lost")
+        if (scope, method, resource) == ("provider", "GET", "machine/machine-id"):
+            return 200, ready_machine([])
+        raise AssertionError(f"unexpected NICo request: {scope} {method} {resource}")
+
+    client.request = request
+
+    result = nico.ensure_absent(client)
+
+    assert result == {"changed": True, "instance_id": "instance-id",
+                      "machine_id": "machine-id", "status": "Released"}
+
+
 def test_delete_without_the_saved_instance_id_finds_it_by_name_and_label():
     client = FakeClient(ready_machine([]))
     client.params["instance_id"] = ""

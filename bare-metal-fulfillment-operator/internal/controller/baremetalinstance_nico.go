@@ -199,7 +199,7 @@ func (r *BareMetalInstanceReconciler) launchNicoCreateRecovery(
 		return ctrl.Result{}, fmt.Errorf("NICo BMI recovery requires AAP extra vars")
 	}
 	result, claim, handled, err := r.triggerNicoProvisionWithLaunchClaim(
-		ctx, bmi, trigger, nicoCreateVars(bmi, operatingSystemID, false),
+		ctx, bmi, trigger, nicoCreateVars(bmi, operatingSystemID, false), "nico-recovery",
 	)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("NICo AAP recovery launch requires inspection before retry: %w", err)
@@ -211,6 +211,9 @@ func (r *BareMetalInstanceReconciler) launchNicoCreateRecovery(
 		JobID: result.JobID, Type: opv1alpha1.JobTypeProvision, State: result.InitialState,
 		Message: result.Message, Timestamp: metav1.NewTime(time.Now().UTC()), Target: "nico-recovery",
 	}, provisioning.DefaultMaxJobHistory)
+	if err := r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(bmi), bmi.Status); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.releaseNicoProviderJobLaunchClaim(ctx, bmi, claim.ID); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -276,6 +279,9 @@ func (r *BareMetalInstanceReconciler) reconcileNicoBMaaSProvisioning(
 	ctx context.Context, bmi *v1alpha1.BareMetalInstance, outputs provisioning.ProvisioningProviderWithProvisionOutputs,
 	bindings *nicoBindingsFile,
 ) (ctrl.Result, error) {
+	if bmi.Status.Phase == v1alpha1.BareMetalInstancePhaseReady && bmi.Status.NicoInstanceID != "" {
+		return ctrl.Result{}, nil
+	}
 	latest := latestNicoProvisionJob(bmi.Status.ProvisioningJobs)
 	newAttempt := false
 	operatingSystemID := ""
@@ -306,7 +312,7 @@ func (r *BareMetalInstanceReconciler) reconcileNicoBMaaSProvisioning(
 		if nicoProvisionJobCount(bmi.Status.ProvisioningJobs) > 0 {
 			createTarget = "nico-retry"
 		}
-		result, claim, handled, err := r.triggerNicoProvisionWithLaunchClaim(ctx, bmi, trigger, vars)
+		result, claim, handled, err := r.triggerNicoProvisionWithLaunchClaim(ctx, bmi, trigger, vars, createTarget)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("NICo AAP launch outcome requires inspection before retry: %w", err)
 		}
@@ -317,6 +323,9 @@ func (r *BareMetalInstanceReconciler) reconcileNicoBMaaSProvisioning(
 			JobID: result.JobID, Type: opv1alpha1.JobTypeProvision, State: result.InitialState,
 			Message: result.Message, Timestamp: metav1.NewTime(time.Now().UTC()), Target: createTarget,
 		}, provisioning.DefaultMaxJobHistory)
+		if err := r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(bmi), bmi.Status); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.releaseNicoProviderJobLaunchClaim(ctx, bmi, claim.ID); err != nil {
 			return ctrl.Result{}, err
 		}
