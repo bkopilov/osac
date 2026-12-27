@@ -401,6 +401,37 @@ def test_failed_subnet_cleanup_uses_the_vpc_ownership_check_and_reports_failure(
     assert client.deletes == []
 
 
+def test_failed_subnet_cleanup_keeps_the_vpc_for_an_active_sibling(monkeypatch):
+    client = FakeClient(params())
+    manager().ensure_vpc(
+        client,
+        create=True,
+        l3_vni=8192,
+        enforce_route_targets=True,
+        vpc_owner="subnet",
+    )
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+    sibling = peer("sibling", "10.182.1.32/28", "2026-12-10T11:00:00Z", uid="sibling-uid")
+    sibling["spec"]["virtualNetwork"] = client.params["osac_virtual_network_id"]
+
+    def fail_prefix_create(*args, **kwargs):
+        raise nico.NicoError("prefix create failed")
+
+    monkeypatch.setattr(manager(), "ensure_prefix", fail_prefix_create)
+    with pytest.raises(nico.NicoError, match="prefix create failed"):
+        manager().reconcile(
+            client, "Subnet", "present", {}, parent, peer_subnets=[sibling]
+        )
+
+    assert client.vpc is not None
+    assert client.deletes == []
+
+
 def test_subnet_delete_refuses_a_vpc_with_the_wrong_owner():
     client = FakeClient(params())
     manager().reconcile(client, "VirtualNetwork", "present", {})

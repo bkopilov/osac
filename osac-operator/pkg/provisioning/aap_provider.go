@@ -177,13 +177,21 @@ func (p *AAPProvider) FindJobByLaunchID(
 func (p *AAPProvider) GetProvisionStatusWithExtraVars(ctx context.Context, resource client.Object, jobID string) (ProvisionStatusWithExtraVars, error) {
 	job, err := p.client.GetJob(ctx, jobID)
 	if err != nil {
+		var notFoundErr *aap.NotFoundError
+		if errors.As(err, &notFoundErr) {
+			return ProvisionStatusWithExtraVars{
+				ProvisionStatus: ProvisionStatus{
+					JobID:        jobID,
+					State:        v1alpha1.JobStateFailed,
+					Message:      "AAP job was removed",
+					ErrorDetails: notFoundErr.Error(),
+				},
+			}, nil
+		}
 		return ProvisionStatusWithExtraVars{}, fmt.Errorf("failed to get job: %w", err)
 	}
 
 	status := ProvisionStatusWithExtraVars{ProvisionStatus: provisionStatusFromAAPJob(ctx, jobID, job)}
-	if status.State != v1alpha1.JobStateSucceeded {
-		return status, nil
-	}
 	if strings.TrimSpace(job.ExtraVars) != "" {
 		if err := json.Unmarshal([]byte(job.ExtraVars), &status.InputExtraVars); err != nil {
 			// Avoid including the input or decoder error in the returned message. AAP inputs can

@@ -543,6 +543,7 @@ def ensure_absent(client):
             instance = matches[0]
             assert_owned(instance, params, machine_id)
             instance_id = instance.get("id") or ""
+            machine_id = instance.get("machineId") or ""
             if not instance_id:
                 raise NicoError("NICo Instance response has no ID")
         else:

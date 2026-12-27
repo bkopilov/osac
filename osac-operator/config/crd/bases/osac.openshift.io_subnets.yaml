@@ -65,7 +65,8 @@ spec:
                 type: string
                 x-kubernetes-validations:
                 - message: consumer is immutable
-                  rule: self == oldSelf
+                  optionalOldSelf: true
+                  rule: 'oldSelf.hasValue() ? self == oldSelf.value() : self == '''''
               deviceInstance:
                 description: |-
                   DeviceInstance is the NICo DPU instance. Only the primary instance, 0,
@@ -76,14 +77,16 @@ spec:
                 type: integer
                 x-kubernetes-validations:
                 - message: deviceInstance is immutable
-                  rule: self == oldSelf
+                  optionalOldSelf: true
+                  rule: 'oldSelf.hasValue() ? self == oldSelf.value() : self == 0'
               dpu:
                 description: DPU is the NICo device that owns this prefix. Empty lets
                   NICo select a DPU.
                 type: string
                 x-kubernetes-validations:
                 - message: dpu is immutable
-                  rule: self == oldSelf
+                  optionalOldSelf: true
+                  rule: 'oldSelf.hasValue() ? self == oldSelf.value() : self == '''''
               ipv4Cidr:
                 description: IPv4CIDR is the required canonical IPv4 CIDR block for
                   this subnet.

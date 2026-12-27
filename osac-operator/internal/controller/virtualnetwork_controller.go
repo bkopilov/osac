@@ -202,7 +202,7 @@ func (r *VirtualNetworkReconciler) handleUpdate(ctx context.Context, vnet *v1alp
 	desiredVersion, err := provisioning.ComputeDesiredConfigVersion(struct {
 		Spec                   v1alpha1.VirtualNetworkSpec
 		ImplementationStrategy string
-		FNNMember              string
+		FNNMember              string `json:"fnnMember,omitempty"`
 	}{vnet.Spec, implementationStrategy, fnnMember})
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to compute desired config version: %w", err)

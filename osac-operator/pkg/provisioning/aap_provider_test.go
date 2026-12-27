@@ -751,6 +751,38 @@ var _ = Describe("AAPProvider", func() {
 			Expect(status.ExtraVars).To(BeNil())
 		})
 
+		It("returns inputs and artifacts from failed jobs", func() {
+			aapClient.getJobFunc = func(_ context.Context, _ string) (*aap.Job, error) {
+				return &aap.Job{
+					Status:    "failed",
+					ExtraVars: `{"osac_job_vars":{"resource":{"metadata":{"uid":"bmi-uid"}}}}`,
+					Artifacts: []byte(`{"nicoCreateOutcome":"Uncertain","nicoFailureReason":"connection lost"}`),
+				}, nil
+			}
+
+			status, err := provider.GetProvisionStatusWithExtraVars(ctx, &v1alpha1.Subnet{}, "789")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(status.State).To(Equal(v1alpha1.JobStateFailed))
+			Expect(status.InputExtraVars).To(HaveKey("osac_job_vars"))
+			Expect(status.ExtraVars).To(HaveKeyWithValue("nicoCreateOutcome", "Uncertain"))
+			Expect(status.ExtraVars).To(HaveKeyWithValue("nicoFailureReason", "connection lost"))
+		})
+
+		It("treats a purged job as a terminal failure without artifacts", func() {
+			aapClient.getJobFunc = func(_ context.Context, jobID string) (*aap.Job, error) {
+				return nil, &aap.NotFoundError{Resource: "job " + jobID}
+			}
+
+			status, err := provider.GetProvisionStatusWithExtraVars(ctx, &v1alpha1.Subnet{}, "789")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(status.State).To(Equal(v1alpha1.JobStateFailed))
+			Expect(status.Message).To(Equal("AAP job was removed"))
+			Expect(status.InputExtraVars).To(BeNil())
+			Expect(status.ExtraVars).To(BeNil())
+		})
+
 		It("returns a sanitized error for malformed submitted inputs", func() {
 			aapClient.getJobFunc = func(_ context.Context, _ string) (*aap.Job, error) {
 				return &aap.Job{

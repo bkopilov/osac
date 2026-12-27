@@ -124,7 +124,7 @@ def test_transient_delete_polling_errors_are_retried(monkeypatch):
 
 
 def test_delete_without_the_saved_instance_id_finds_it_by_name_and_label():
-    client = FakeClient(machine=None)
+    client = FakeClient(ready_machine([]))
     client.params["instance_id"] = ""
     client.params["machine_id"] = ""
     client.params["name"] = "osac-bmi-uid"
@@ -133,11 +133,13 @@ def test_delete_without_the_saved_instance_id_finds_it_by_name_and_label():
     def request(scope, method, resource, body=None):
         if (scope, method, resource) == ("tenant", "GET", "instance?name=osac-bmi-uid"):
             return 200, [{"id": "found-instance-id", "tenantId": "nico-tenant-id",
-                          "labels": {"osacBmiUid": "bmi-uid"}, "machineId": ""}]
+                          "labels": {"osacBmiUid": "bmi-uid"}, "machineId": "found-machine-id"}]
         if (scope, method, resource) == ("tenant", "GET", "instance/found-instance-id"):
             raise nico.NicoHTTPError(404, "already deleted")
         if (scope, method, resource) == ("tenant", "DELETE", "instance/found-instance-id"):
             return 204, None
+        if (scope, method, resource) == ("provider", "GET", "machine/found-machine-id"):
+            return 200, ready_machine([])
         raise AssertionError(f"unexpected NICo request: {scope} {method} {resource}")
 
     client.request = request
@@ -145,7 +147,7 @@ def test_delete_without_the_saved_instance_id_finds_it_by_name_and_label():
     result = nico.ensure_absent(client)
 
     assert result == {"changed": True, "instance_id": "found-instance-id",
-                      "machine_id": "", "status": "Released"}
+                      "machine_id": "found-machine-id", "status": "Released"}
 
 
 def test_delete_without_the_saved_instance_id_reports_absence():

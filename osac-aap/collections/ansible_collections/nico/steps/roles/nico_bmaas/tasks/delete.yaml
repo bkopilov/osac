@@ -15,7 +15,7 @@
     provider_auth: "{{ nico_bmaas_provider_auth }}"
     tenant_id: "{{ nico_bmaas_tenant_id }}"
     bmi_uid: "{{ bare_metal_instance.metadata.uid }}"
-    instance_id: "{{ bare_metal_instance.status.nicoInstanceID }}"
+    instance_id: "{{ (bare_metal_instance.status | default({})).get('nicoInstanceID', '') }}"
     machine_id: "{{ bare_metal_instance.status.nicoMachineID | default('') }}"
     name: "osac-{{ bare_metal_instance.metadata.uid }}"
     timeout: "{{ nico_bmaas_delete_timeout }}"

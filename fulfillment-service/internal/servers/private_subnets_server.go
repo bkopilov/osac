@@ -729,25 +729,16 @@ func validateImmutableFieldsSubnet(newSubnet *privatev1.Subnet, existingSubnet *
 			refKey(existingSpec.GetVirtualNetwork()), refKey(newSpec.GetVirtualNetwork()))
 	}
 
-	// SUB-VAL-14, SUB-VAL-15: Preserve and check immutable CIDR fields.
-	if existingSpec.HasConsumer() && !newSpec.HasConsumer() {
-		newSpec.SetConsumer(existingSpec.GetConsumer())
-	}
-	if existingSpec.HasConsumer() && newSpec.GetConsumer() != existingSpec.GetConsumer() {
+	if newSpec.GetConsumer() != existingSpec.GetConsumer() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.consumer' is immutable")
 	}
-	if existingSpec.HasDpu() && !newSpec.HasDpu() {
-		newSpec.SetDpu(existingSpec.GetDpu())
-	}
-	if existingSpec.HasDpu() && newSpec.GetDpu() != existingSpec.GetDpu() {
+	if newSpec.GetDpu() != existingSpec.GetDpu() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.dpu' is immutable")
 	}
-	if existingSpec.HasDeviceInstance() && !newSpec.HasDeviceInstance() {
-		newSpec.SetDeviceInstance(existingSpec.GetDeviceInstance())
-	}
-	if existingSpec.HasDeviceInstance() && newSpec.GetDeviceInstance() != existingSpec.GetDeviceInstance() {
+	if newSpec.HasDeviceInstance() != existingSpec.HasDeviceInstance() ||
+		newSpec.GetDeviceInstance() != existingSpec.GetDeviceInstance() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.device_instance' is immutable")
 	}

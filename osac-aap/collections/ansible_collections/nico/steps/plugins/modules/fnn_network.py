@@ -168,7 +168,8 @@ def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=
                     if cleanup_vpc is not None:
                         validate_vpc_identity(cleanup_vpc, p, vpc_id,
                                                "osac-" + p["osac_virtual_network_id"], "subnet")
-                        if not _list(client, "tenant", "vpc-prefix", vpcId=vpc_id):
+                        if not list_remaining_prefixes(client, vpc_id) and \
+                                not has_active_sibling_subnets(p, peer_subnets or []):
                             remove(client, "vpc/" + vpc_id, cleanup_vpc)
             except NicoError as cleanup_error:
                 raise NicoError(f"{error}; NICo VPC cleanup also failed: {cleanup_error}") from cleanup_error

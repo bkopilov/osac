@@ -16,6 +16,18 @@ ROLE_TASKS = (
     / "reconcile.yaml"
 )
 
+NICO_BMAAS_DELETE_TASKS = (
+    Path(__file__).resolve().parents[2]
+    / "collections"
+    / "ansible_collections"
+    / "nico"
+    / "steps"
+    / "roles"
+    / "nico_bmaas"
+    / "tasks"
+    / "delete.yaml"
+)
+
 
 def test_sibling_subnets_are_selected_by_parent_spec() -> None:
     tasks = yaml.safe_load(ROLE_TASKS.read_text(encoding="utf-8"))
@@ -33,6 +45,33 @@ def test_subnet_inherits_netris_route_target_ownership() -> None:
 
     assert "netrisOwned" in parent_network
     assert "osac.openshift.io/implementation-strategy" in parent_network
+
+
+def test_delete_task_reads_a_missing_nico_instance_id_safely() -> None:
+    tasks = yaml.safe_load(NICO_BMAAS_DELETE_TASKS.read_text(encoding="utf-8"))
+    module_task = next(
+        task for task in tasks if task.get("nico.steps.bare_metal_instance")
+    )
+
+    assert module_task["nico.steps.bare_metal_instance"]["instance_id"] == (
+        "{{ (bare_metal_instance.status | default({})).get('nicoInstanceID', '') }}"
+    )
+
+
+def test_provider_scope_accepts_the_legacy_ip_block_scope() -> None:
+    tasks = yaml.safe_load(ROLE_TASKS.read_text(encoding="utf-8"))
+    scope_task = next(
+        task for task in tasks if task.get("name") == "Identify the provider scope used for retries and cleanup"
+    )
+    check_task = next(task for task in tasks if task.get("name") == "Check resource identity and existing scope")
+    persist_task = next(
+        task for task in tasks if task.get("name") == "Persist provider scope before the first provider write"
+    )
+
+    assert "NICO_BMAAS_IP_BLOCK_ID" not in scope_task["ansible.builtin.set_fact"]["nico_scope"]
+    assert "nico_legacy_scope" in scope_task["ansible.builtin.set_fact"]
+    assert "nico_saved_scope == '' or nico_saved_scope == nico_scope or nico_legacy_scope" in check_task["ansible.builtin.assert"]["that"]
+    assert "nico_saved_scope == '' or nico_legacy_scope" in persist_task["when"]
 
 
 def test_role_expressions_select_siblings_and_parent_ownership(tmp_path) -> None:

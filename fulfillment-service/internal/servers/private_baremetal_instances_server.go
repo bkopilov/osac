@@ -1135,10 +1135,6 @@ func validateBareMetalNetworkAttachmentStructure(source string, attachments []*p
 func applyAndValidateNicoDPUAttachment(
 	subnet *privatev1.Subnet, attachment *privatev1.BareMetalNetworkAttachment, source string,
 ) error {
-	if subnet.GetSpec().GetConsumer() != "nico" && subnet.GetStatus().GetNicoSiteId() == "" {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-			"%s: subnet '%s' is not a NICo FNN Subnet", source, subnet.GetId())
-	}
 	if subnet.GetSpec().GetDpu() != "" {
 		if attachment.GetDevice() != "" && attachment.GetDevice() != subnet.GetSpec().GetDpu() {
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,

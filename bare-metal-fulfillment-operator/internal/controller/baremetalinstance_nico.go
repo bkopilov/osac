@@ -18,6 +18,11 @@ import (
 
 const nicoBMaaSTemplateID = "osac.templates.nico_bm_host_provisioning"
 
+// A failed or canceled create may be uncertain because NICo did not reach a
+// terminal create decision. Recovery rechecks provider state, but a persistent
+// provider or AAP failure must not create an unbounded polling loop.
+const maxNicoCreateRecoveryJobs = 3
+
 // Create outcomes published by a failed NICo create job.
 const (
 	nicoCreateOutcomeNotCreated = "NotCreated"
@@ -144,6 +149,16 @@ func nicoRetryCreateJobCount(jobs []opv1alpha1.JobStatus) int {
 	return count
 }
 
+func nicoRecoveryJobCount(jobs []opv1alpha1.JobStatus) int {
+	count := 0
+	for _, job := range jobs {
+		if job.Type == opv1alpha1.JobTypeProvision && job.Target == "nico-recovery" {
+			count++
+		}
+	}
+	return count
+}
+
 func latestNicoProvisionJob(jobs []opv1alpha1.JobStatus) *opv1alpha1.JobStatus {
 	var latest *opv1alpha1.JobStatus
 	for index := range jobs {
@@ -161,6 +176,13 @@ func latestNicoProvisionJob(jobs []opv1alpha1.JobStatus) *opv1alpha1.JobStatus {
 func (r *BareMetalInstanceReconciler) launchNicoCreateRecovery(
 	ctx context.Context, bmi *v1alpha1.BareMetalInstance, bindings *nicoBindingsFile,
 ) (ctrl.Result, error) {
+	if nicoRecoveryJobCount(bmi.Status.ProvisioningJobs) >= maxNicoCreateRecoveryJobs {
+		bmi.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+		bmi.SetStatusCondition(v1alpha1.HostConditionProvisionTemplateComplete, metav1.ConditionFalse,
+			v1alpha1.HostConditionReasonTemplateFailed,
+			"NICo create recovery attempts exhausted; inspect NICo before retrying")
+		return ctrl.Result{}, nil
+	}
 	operatingSystemID, resolved, err := r.resolveNicoOperatingSystem(bmi, bindings)
 	if !resolved {
 		return ctrl.Result{}, err
@@ -176,14 +198,22 @@ func (r *BareMetalInstanceReconciler) launchNicoCreateRecovery(
 	if !ok {
 		return ctrl.Result{}, fmt.Errorf("NICo BMI recovery requires AAP extra vars")
 	}
-	result, err := trigger.TriggerProvisionWithExtraVars(ctx, bmi, nicoCreateVars(bmi, operatingSystemID, false))
+	result, claim, handled, err := r.triggerNicoProvisionWithLaunchClaim(
+		ctx, bmi, trigger, nicoCreateVars(bmi, operatingSystemID, false),
+	)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("NICo AAP recovery launch requires inspection before retry: %w", err)
+	}
+	if handled {
+		return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
 	}
 	bmi.Status.ProvisioningJobs = provisioning.AppendJob(bmi.Status.ProvisioningJobs, opv1alpha1.JobStatus{
 		JobID: result.JobID, Type: opv1alpha1.JobTypeProvision, State: result.InitialState,
 		Message: result.Message, Timestamp: metav1.NewTime(time.Now().UTC()), Target: "nico-recovery",
 	}, provisioning.DefaultMaxJobHistory)
+	if err := r.releaseNicoProviderJobLaunchClaim(ctx, bmi, claim.ID); err != nil {
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
 }
 
@@ -276,14 +306,20 @@ func (r *BareMetalInstanceReconciler) reconcileNicoBMaaSProvisioning(
 		if nicoProvisionJobCount(bmi.Status.ProvisioningJobs) > 0 {
 			createTarget = "nico-retry"
 		}
-		result, err := trigger.TriggerProvisionWithExtraVars(ctx, bmi, vars)
+		result, claim, handled, err := r.triggerNicoProvisionWithLaunchClaim(ctx, bmi, trigger, vars)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("NICo AAP launch outcome requires inspection before retry: %w", err)
+		}
+		if handled {
+			return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
 		}
 		bmi.Status.ProvisioningJobs = provisioning.AppendJob(bmi.Status.ProvisioningJobs, opv1alpha1.JobStatus{
 			JobID: result.JobID, Type: opv1alpha1.JobTypeProvision, State: result.InitialState,
 			Message: result.Message, Timestamp: metav1.NewTime(time.Now().UTC()), Target: createTarget,
 		}, provisioning.DefaultMaxJobHistory)
+		if err := r.releaseNicoProviderJobLaunchClaim(ctx, bmi, claim.ID); err != nil {
+			return ctrl.Result{}, err
+		}
 		return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
 	}
 	if latest == nil {

@@ -112,6 +112,30 @@ var _ = Describe("VirtualNetworkReconciler", func() {
 		}
 	})
 
+	It("omits an empty FNN member from the desired config hash", func() {
+		spec := osacv1alpha1.VirtualNetworkSpec{NetworkClass: "nc-shared"}
+		type withFNNMember struct {
+			Spec                   osacv1alpha1.VirtualNetworkSpec
+			ImplementationStrategy string
+			FNNMember              string `json:"fnnMember,omitempty"`
+		}
+		type withoutFNNMember struct {
+			Spec                   osacv1alpha1.VirtualNetworkSpec
+			ImplementationStrategy string
+		}
+
+		withEmpty, err := provisioning.ComputeDesiredConfigVersion(withFNNMember{
+			Spec: spec, ImplementationStrategy: "netris",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		without, err := provisioning.ComputeDesiredConfigVersion(withoutFNNMember{
+			Spec: spec, ImplementationStrategy: "netris",
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(withEmpty).To(Equal(without))
+	})
+
 	Context("Reconcile", func() {
 		It("should add finalizer on first reconcile", func() {
 			Expect(k8sClient.Create(ctx, vnet)).To(Succeed())

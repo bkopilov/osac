@@ -10,6 +10,10 @@
 - name: Identify the provider scope used for retries and cleanup
   ansible.builtin.set_fact:
     nico_scope: "{{ [lookup('env', 'NICO_BMAAS_API_URL'), lookup('env', 'NICO_BMAAS_TENANT_ORG'), lookup('env', 'NICO_BMAAS_TENANT_ID'), lookup('env', 'NICO_BMAAS_SITE_ID')] | join('|') }}"
+    nico_saved_scope: >-
+      {{ (nico_live.resources[0].metadata.annotations | default({})).get('osac.openshift.io/nico-provider-scope', '') }}
+    nico_legacy_scope: >-
+      {{ nico_scope != nico_saved_scope and nico_saved_scope.split('|')[:4] | join('|') == nico_scope }}
 
 - name: Check resource identity and existing scope
   ansible.builtin.assert:
@@ -20,7 +24,7 @@
         nico_state == 'present' or not nico_live.resources[0].status.nico | default({}) or
         'osac.openshift.io/nico-provider-scope' in nico_live.resources[0].metadata.annotations
       - nico_state == 'absent' or not nico_live.resources[0].metadata.deletionTimestamp | default('')
-      - nico_live.resources[0].metadata.annotations.get('osac.openshift.io/nico-provider-scope', nico_scope) == nico_scope
+      - nico_saved_scope == '' or nico_saved_scope == nico_scope or nico_legacy_scope
       - nico_live.resources[0].metadata.annotations['osac.openshift.io/tenant'] == lookup('env', 'NICO_BMAAS_OSAC_TENANT_ID')
       - "'' not in nico_scope.split('|')"
     fail_msg: The NICo resource identity or configured provider scope changed
@@ -36,7 +40,7 @@
       - {op: add, path: /metadata/annotations/osac.openshift.io~1nico-provider-scope, value: "{{ nico_scope }}"}
   when:
     - nico_state == 'present'
-    - "'osac.openshift.io/nico-provider-scope' not in nico_live.resources[0].metadata.annotations"
+    - nico_saved_scope == '' or nico_legacy_scope
 
 # NICo VirtualNetworks must not overlap: they all share the tenant IP Block
 # of the supernet. The module keeps the oldest one.
