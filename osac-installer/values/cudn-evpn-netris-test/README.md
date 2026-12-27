@@ -62,6 +62,21 @@ provides them; the two client IDs and secrets do not need to be identical.
 Associate the credential with the create/delete VirtualNetwork, Subnet,
 SecurityGroup, and BareMetalInstance job templates.
 
+Before creating the first NICo-backed Subnet, confirm that the NICo tenant has
+the `TargetedInstanceCreation` capability at the selected Site. Netris assigns
+the parent VirtualNetwork's L3 VNI and OSAC requests that same VNI explicitly
+from NICo. NICo only permits an explicit request when the VNI is free in a VNI
+pool marked `auto_assign = false`. Configure that pool to cover every VNI that
+Netris can assign, and use the pool that matches the configured routing
+profile: `vpc-vni` for an internal profile or `external-vpc-vni` for an
+external profile.
+
+OSAC adds the Netris route target `0:<VNI>` to the configured profile's
+existing `routeTargetImports` and `routeTargetsOnExports`. NICo replaces the
+named profile's lists with these overrides; shared service, storage, or default
+route targets must therefore be configured in the selected routing profile so
+OSAC can preserve them.
+
 `scripts/dev-full/configure-nico-fnn-pilot.py` shows the AAP credential-type and
 injector shape, but it is written for the NICo-as-fabric-manager pilot. Do not
 use it unchanged for this combined Netris + NICo profile; configure the

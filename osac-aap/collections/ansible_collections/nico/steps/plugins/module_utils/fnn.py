@@ -283,24 +283,70 @@ def l3_vni_from_vpc(vpc):
     return normalize_l3_vni(vpc.get("vni"))
 
 
+def configured_routing_profile_targets(client):
+    p = client.params
+    path = (
+        "site/routing-profile/" + quote(p["routing_profile"], safe="") +
+        "?" + urlencode({"siteId": p["site_id"]})
+    )
+    _, profile = client.request("tenant", "GET", path)
+    if not isinstance(profile, dict) or profile.get("name") != p["routing_profile"]:
+        raise NicoError("NICo routing profile differs from the configured Site policy")
+    config = profile.get("config")
+    if config is None:
+        config = {}
+    elif not isinstance(config, dict):
+        raise NicoError("NICo routing profile has no valid configuration")
+
+    targets = {}
+    for field in ("routeTargetImports", "routeTargetsOnExports"):
+        entries = config.get(field)
+        if entries is None:
+            entries = []
+        if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+            raise NicoError(f"NICo routing profile {field} is invalid")
+        targets[field] = [dict(entry) for entry in entries]
+    return targets
+
+
 def route_target_entry(l3_vni):
     return {"asn": 0, "vni": l3_vni}
 
 
-def expected_routing_profile_overrides(l3_vni):
+def expected_routing_profile_overrides(l3_vni, profile_targets=None):
+    if profile_targets is None:
+        profile_targets = {}
     target = route_target_entry(l3_vni)
-    return {
-        "routeTargetImports": [target],
-        "routeTargetsOnExports": [target],
-    }
+    overrides = {}
+    for field in ("routeTargetImports", "routeTargetsOnExports"):
+        entries = list(profile_targets.get(field) or [])
+        matches = sum(route_target_entry_matches(entry, l3_vni) for entry in entries)
+        if matches > 1:
+            raise NicoError(f"NICo routing profile {field} contains duplicate route-target 0:{l3_vni}")
+        if matches == 0:
+            entries.append(target)
+        overrides[field] = entries
+    return overrides
+
+
+def route_target_entry_matches(entry, l3_vni):
+    if not isinstance(entry, dict):
+        return False
+    asn = entry.get("asn")
+    vni = entry.get("vni")
+    return (isinstance(asn, int) and not isinstance(asn, bool) and asn == 0 and
+            isinstance(vni, int) and not isinstance(vni, bool) and vni == l3_vni and
+            entry.get("vniSelf") is not True)
 
 
 def routing_profile_entries_match(entries, l3_vni):
-    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+    if not isinstance(entries, list):
         return False
-    entry = entries[0]
-    return (entry.get("asn") == 0 and entry.get("vni") == l3_vni and
-            entry.get("vniSelf") is not True)
+    matches = 0
+    for entry in entries:
+        if route_target_entry_matches(entry, l3_vni):
+            matches += 1
+    return matches == 1
 
 
 def validate_route_target(value, l3_vni):
@@ -339,15 +385,20 @@ def ensure_vpc(client, *, create, l3_vni=None, enforce_route_targets=False, vpc_
         _wait_absent(client, "vpc", vpc_id, p["timeout"], p["poll_interval"])
         vpc = None
     if vpc is None and create:
+        profile_targets = None
+        if enforce_route_targets:
+            if expected_l3_vni is None:
+                raise NicoError("the parent VirtualNetwork L3 VNI is required for NICo route-target enforcement")
+            profile_targets = configured_routing_profile_targets(client)
         body = {"id": vpc_id, "name": vpc_name, "siteId": p["site_id"],
                 "networkVirtualizationType": "FNN", "labels": labels,
                 "routingProfile": p["routing_profile"]}
         if expected_l3_vni:
             body["vni"] = expected_l3_vni
         if enforce_route_targets:
-            if expected_l3_vni is None:
-                raise NicoError("the parent VirtualNetwork L3 VNI is required for NICo route-target enforcement")
-            body["routingProfileOverrides"] = expected_routing_profile_overrides(expected_l3_vni)
+            body["routingProfileOverrides"] = expected_routing_profile_overrides(
+                expected_l3_vni, profile_targets
+            )
         try:
             client.request("tenant", "POST", "vpc", body)
         except NicoError as exc:

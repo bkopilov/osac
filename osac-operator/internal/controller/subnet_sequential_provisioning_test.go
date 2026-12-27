@@ -160,6 +160,30 @@ var _ = Describe("Subnet sequential provisioning policy", func() {
 		Expect(result.K8sTarget()).NotTo(BeNil())
 	})
 
+	It("ignores an older NICo Subnet when selecting the CUDN owner", func() {
+		current := sequentialSubnet("z-fabric-later", "vn-a", time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))
+		older := sequentialSubnet("a-nico-older", "vn-a", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+		older.Spec.Consumer = "nico"
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(older).Build()
+		reconciler := &SubnetReconciler{Client: k8sClient, APIReader: k8sClient}
+
+		result, err := reconciler.applySequentialProvisioningPolicy(context.Background(), current, plan)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.K8sTarget()).NotTo(BeNil())
+	})
+
+	It("does not assign CUDN to a VirtualNetwork with only NICo Subnets", func() {
+		current := sequentialSubnet("a-nico", "vn-a", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+		current.Spec.Consumer = "nico"
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(current).Build()
+		reconciler := &SubnetReconciler{Client: k8sClient, APIReader: k8sClient}
+
+		result, err := reconciler.applySequentialProvisioningPolicy(context.Background(), current, plan)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.K8sTarget()).To(BeNil())
+		Expect(result.FabricTarget()).NotTo(BeNil())
+	})
+
 	It("honors an explicit skip annotation over previous K8s target history", func() {
 		older := sequentialSubnet("older", "vn-a", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
 		later := sequentialSubnet("later", "vn-a", time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))

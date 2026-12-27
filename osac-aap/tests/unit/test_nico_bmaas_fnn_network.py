@@ -51,6 +51,13 @@ class FakeClient:
         self.prefixes = []
         self.posts = []
         self.deletes = []
+        self.routing_profile = {
+            "name": "external",
+            "config": {
+                "routeTargetImports": [{"asn": 64512, "vni": 10100, "vniSelf": False}],
+                "routeTargetsOnExports": [{"asn": 64513, "vni": 10200, "vniSelf": False}],
+            },
+        }
         self.blocks = {
             "site-fabric-root": {"id": "site-fabric-root", "name": "site-fabric-ipv4-10-182-0-0-16",
                                  "status": "Ready", "siteId": "site-id", "tenantId": None,
@@ -62,6 +69,11 @@ class FakeClient:
 
     def request(self, scope, method, path, body=None):
         assert scope == "tenant"
+        if method == "GET" and path.startswith("site/routing-profile/"):
+            profile_name, query = path[len("site/routing-profile/"):].split("?", 1)
+            assert profile_name == self.params["routing_profile"]
+            assert parse_qs(query)["siteId"] == [self.params["site_id"]]
+            return 200, self.routing_profile
         if method == "GET" and path.startswith("ipblock?"):
             site = parse_qs(path.split("?", 1)[1])["siteId"][0]
             return 200, [block for block in self.blocks.values() if block["siteId"] == site]
@@ -235,18 +247,67 @@ def test_explicit_l3_vni_uses_the_nico_vpc_contract():
     assert vpc["routeTarget"] == "0:8192"
     assert client.posts[0][1]["vni"] == 8192
     assert client.posts[0][1]["routingProfileOverrides"] == {
-        "routeTargetImports": [{"asn": 0, "vni": 8192}],
-        "routeTargetsOnExports": [{"asn": 0, "vni": 8192}],
+        "routeTargetImports": [
+            {"asn": 64512, "vni": 10100, "vniSelf": False},
+            {"asn": 0, "vni": 8192},
+        ],
+        "routeTargetsOnExports": [
+            {"asn": 64513, "vni": 10200, "vniSelf": False},
+            {"asn": 0, "vni": 8192},
+        ],
     }
     assert client.vpc["routingProfileOverrides"] == {
-        "routeTargetImports": [{"asn": 0, "vni": 8192, "vniSelf": False}],
-        "routeTargetsOnExports": [{"asn": 0, "vni": 8192, "vniSelf": False}],
+        "routeTargetImports": [
+            {"asn": 64512, "vni": 10100, "vniSelf": False},
+            {"asn": 0, "vni": 8192, "vniSelf": False},
+        ],
+        "routeTargetsOnExports": [
+            {"asn": 64513, "vni": 10200, "vniSelf": False},
+            {"asn": 0, "vni": 8192, "vniSelf": False},
+        ],
     }
 
-    client.vpc["routingProfileOverrides"]["routeTargetImports"][0]["vniSelf"] = True
+    result = fnn.ensure_vpc(client, create=False, l3_vni=8192,
+                            enforce_route_targets=True, vpc_owner="subnet")
+    assert result["l3Vni"] == 8192
+
+    client.vpc["routingProfileOverrides"]["routeTargetImports"][-1]["vniSelf"] = True
     with pytest.raises(nico.NicoError, match="routeTargetImports does not match"):
         fnn.ensure_vpc(client, create=False, l3_vni=8192,
                        enforce_route_targets=True, vpc_owner="subnet")
+
+
+def test_explicit_l3_vni_preserves_a_matching_profile_target_without_duplicates():
+    from ansible_collections.nico.steps.plugins.module_utils import fnn
+
+    client = FakeClient(params())
+    client.routing_profile["config"]["routeTargetImports"] = [
+        {"asn": 0, "vni": 8192, "vniSelf": False}
+    ]
+
+    overrides = fnn.expected_routing_profile_overrides(
+        8192, fnn.configured_routing_profile_targets(client)
+    )
+
+    assert overrides["routeTargetImports"] == [
+        {"asn": 0, "vni": 8192, "vniSelf": False}
+    ]
+    assert overrides["routeTargetsOnExports"] == [
+        {"asn": 64513, "vni": 10200, "vniSelf": False},
+        {"asn": 0, "vni": 8192},
+    ]
+
+
+@pytest.mark.parametrize("matches", [0, 1, 2])
+def test_route_target_validation_requires_exactly_one_literal_match(matches):
+    from ansible_collections.nico.steps.plugins.module_utils import fnn
+
+    entries = [{"asn": 64512, "vni": 10100, "vniSelf": False}] + [
+        {"asn": 0, "vni": 8192, "vniSelf": False}
+        for _ in range(matches)
+    ]
+
+    assert fnn.routing_profile_entries_match(entries, 8192) is (matches == 1)
 
 
 def test_nico_only_vpc_does_not_require_routing_profile_overrides():

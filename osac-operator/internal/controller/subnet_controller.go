@@ -417,6 +417,12 @@ func (r *SubnetReconciler) applySequentialProvisioningPolicy(
 	if subnet.Annotations[osacSkipK8sManagerAnnotation] == labelValueTrue {
 		return withoutK8sTarget(plan), nil
 	}
+	if subnet.Spec.Consumer == "nico" {
+		if hasK8sTargetHistory(subnet) {
+			return plan, nil
+		}
+		return withoutK8sTarget(plan), nil
+	}
 
 	reader := r.APIReader
 	if reader == nil {
@@ -431,6 +437,7 @@ func (r *SubnetReconciler) applySequentialProvisioningPolicy(
 	for i := range subnetList.Items {
 		candidate := &subnetList.Items[i]
 		if candidate.Spec.VirtualNetwork != subnet.Spec.VirtualNetwork ||
+			candidate.Spec.Consumer == "nico" ||
 			candidate.Annotations[osacSkipK8sManagerAnnotation] == labelValueTrue {
 			continue
 		}

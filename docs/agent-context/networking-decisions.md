@@ -129,6 +129,13 @@ reconciliation validates subnet containment and overlap before VPC creation and
 cleans up only an empty VPC owned by that Subnet. The installer does not create
 the NICo AAP credential; administrators must provision it and associate it with
 the NICo network and BMaaS templates as documented by the installer profile.
+The NICo Site must reserve the Netris VNI range in an explicit-request pool
+(`auto_assign = false`; `vpc-vni` for internal profiles and
+`external-vpc-vni` for external profiles). NICo VPC route-target overrides
+merge the literal Netris target with the named routing profile's existing
+imports and exports, and validation requires exactly one matching literal
+target while preserving additional shared targets. NICo-consumer Subnets do not
+consume the VirtualNetwork's singleton `cudn_evpn` sequencing slot.
 NICo BMaaS keeps the create POST single-authorized, but a failed or canceled
 create job is rerun without authorization to adopt an existing Instance or prove
 absence; only confirmed absence authorizes a fresh POST. Cleanup without a
