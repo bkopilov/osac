@@ -58,6 +58,11 @@ type DispatchTarget struct {
 type DispatchPlan struct {
 	// Targets lists the managers to dispatch to, in order.
 	Targets []DispatchTarget
+
+	// FNNMember carries the NetworkClass's optional FNN member without
+	// dispatching the resource directly to it. Consumer-selected Subnets use it
+	// when the parent resource is managed by another fabric manager.
+	FNNMember *networkmanager.Manager
 }
 
 // HasRole reports whether the plan includes a target with the given role.

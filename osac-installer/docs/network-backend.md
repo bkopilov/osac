@@ -80,6 +80,24 @@ keys and their supported aliases. Managed execution pods export all three
 canonical names explicitly and reject protected `extra_vars` before a Netris
 request. Keep ordinary launch variables enabled for OSAC resource payloads.
 
+### NICo FNN credentials
+
+When `global.networking.fabricManager=netris` and
+`global.networking.fnnMember=nico`, the installer registers the NICo manager
+but does not create its AAP credential. An administrator must create an AAP
+credential that injects a trusted CA bundle and the `NICO_BMAAS_*` environment
+used by `nico.steps`. At minimum, configure the API and token URLs, tenant and
+provider organizations and OAuth clients, the NICo tenant and OSAC tenant IDs,
+the approved Site UUID, tenant supernet, routing profile, FNN mode, and
+`NICO_BMAAS_FNN_FABRIC_MANAGED=true`. Keep OAuth client secrets in the AAP
+credential; never place them in installer values or repository files.
+
+Associate that credential with every NICo-backed VirtualNetwork, Subnet,
+SecurityGroup, and BareMetalInstance job template. The development pilot script
+can illustrate the AAP injector, but it targets NICo as the fabric manager; a
+combined Netris + NICo deployment needs the same credential contract with the
+Netris fabric manager selected by the NetworkClass.
+
 ## Netris example
 
 ```yaml

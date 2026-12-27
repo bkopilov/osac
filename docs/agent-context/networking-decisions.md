@@ -115,6 +115,21 @@ by the unified design. Manually created external resources and tenant-shared
 default networking persist when a workload is deleted. Follow the full design's
 reverse-reference guards when deleting shared resources or replacing NetworkClass.
 
+## NICo FNN shared-network implementation status
+
+The Netris + NICo + CUDN EVPN profile extends the pluggable-manager contract
+with an optional FNN member. Netris remains the VirtualNetwork fabric manager;
+consumer-selected NICo Subnets create the NICo VPC representation for the same
+tenant network and enforce the Netris L3 VNI and `0:<VNI>` route targets. When
+an existing NetworkClass gains an FNN member, VirtualNetwork desired-config
+hashing includes that member so the network reprovisions and saves the VNI before
+its first NICo Subnet. NICo VPC identity accepts the pre-label legacy owner state,
+but a present owner label must match the reconciling resource. Failed Subnet
+reconciliation validates subnet containment and overlap before VPC creation and
+cleans up only an empty VPC owned by that Subnet. The installer does not create
+the NICo AAP credential; administrators must provision it and associate it with
+the NICo network and BMaaS templates as documented by the installer profile.
+
 ## AgentlessNet ExternalIP implementation status
 
 The OSAC-6307 AgentlessNet v1 implementation supplies the resolved ExternalIP

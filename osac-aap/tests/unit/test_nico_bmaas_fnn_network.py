@@ -274,6 +274,16 @@ def test_nico_only_subnet_accepts_a_parent_vni_without_overrides():
     assert client.vpc["routingProfileOverrides"] is None
 
 
+def test_existing_vpc_without_an_owner_label_accepts_new_subnets():
+    client = FakeClient(params())
+    parent = manager().reconcile(client, "VirtualNetwork", "present", {})
+    del client.vpc["labels"]["osacVpcOwner"]
+
+    subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
+
+    assert subnet["vpcId"] == parent["vpcId"]
+
+
 def test_subnet_outside_its_virtual_network_is_rejected_before_any_create():
     client = FakeClient(params(osac_subnet_cidr="10.182.2.0/28"))
     vpc = manager().reconcile(client, "VirtualNetwork", "present", {})
@@ -295,7 +305,7 @@ def test_subnet_overlap_rejects_an_older_peer_before_prefix_create():
     assert [path for path, _ in client.posts] == ["vpc"]
 
 
-def test_netris_owned_failed_subnet_removes_an_empty_vpc():
+def test_netris_owned_overlap_is_rejected_before_vpc_create():
     client = FakeClient(params())
     parent = {
         "observedCidr": "10.182.1.0/24",
@@ -308,6 +318,27 @@ def test_netris_owned_failed_subnet_removes_an_empty_vpc():
 
     with pytest.raises(nico.NicoError, match="Subnet CIDR overlaps an existing Subnet"):
         manager().reconcile(client, "Subnet", "present", {}, parent, peer_subnets=[older])
+
+    assert client.vpc is None
+    assert client.posts == []
+
+
+def test_netris_owned_failed_prefix_create_removes_an_empty_owned_vpc(monkeypatch):
+    client = FakeClient(params())
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+
+    def fail_prefix_create(*args, **kwargs):
+        raise nico.NicoError("prefix create failed")
+
+    monkeypatch.setattr(manager(), "ensure_prefix", fail_prefix_create)
+
+    with pytest.raises(nico.NicoError, match="prefix create failed"):
+        manager().reconcile(client, "Subnet", "present", {}, parent)
 
     assert client.vpc is None
     assert client.deletes == ["vpc"]
@@ -338,6 +369,54 @@ def test_rejects_vpc_with_different_osac_owner():
     with pytest.raises(nico.NicoError, match="identity, owner"):
         manager().reconcile(client, "VirtualNetwork", "present", {})
     assert client.posts == []
+
+
+def test_rejects_a_wrong_vpc_owner_label_but_accepts_a_missing_one():
+    client = FakeClient(params())
+    manager().reconcile(client, "VirtualNetwork", "present", {})
+    client.vpc["labels"]["osacVpcOwner"] = "subnet"
+
+    with pytest.raises(nico.NicoError, match="identity, owner, Site or FNN mode"):
+        manager().reconcile(client, "VirtualNetwork", "present", {})
+
+    del client.vpc["labels"]["osacVpcOwner"]
+    assert manager().reconcile(client, "VirtualNetwork", "present", {})["vpcId"] == client.vpc["id"]
+
+
+def test_failed_subnet_cleanup_uses_the_vpc_ownership_check_and_reports_failure():
+    client = FakeClient(params())
+    manager().reconcile(client, "VirtualNetwork", "present", {})
+    client.vpc["labels"]["osacVpcOwner"] = "virtualNetwork"
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+
+    with pytest.raises(nico.NicoError, match="NICo VPC cleanup also failed"):
+        manager().reconcile(client, "Subnet", "present", {}, parent)
+
+    assert client.vpc is not None
+    assert client.deletes == []
+
+
+def test_subnet_delete_refuses_a_vpc_with_the_wrong_owner():
+    client = FakeClient(params())
+    manager().reconcile(client, "VirtualNetwork", "present", {})
+    client.vpc["labels"]["osacVpcOwner"] = "virtualNetwork"
+    parent = {
+        "observedCidr": "10.182.1.0/24",
+        "l3Vni": 8192,
+        "routeTarget": "0:8192",
+        "netrisOwned": True,
+    }
+
+    with pytest.raises(nico.NicoError, match="refusing to remove a network with different ownership"):
+        manager().reconcile(client, "Subnet", "absent", {}, parent)
+
+    assert client.vpc is not None
+    assert client.deletes == []
 
 
 def test_ambiguous_vpc_create_is_recovered_by_stable_id():

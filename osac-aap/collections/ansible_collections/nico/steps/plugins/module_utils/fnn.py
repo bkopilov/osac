@@ -272,6 +272,21 @@ def validate_route_target(value, l3_vni):
     return value == f"0:{l3_vni}"
 
 
+def validate_vpc_identity(vpc, params, vpc_id, vpc_name, expected_owner):
+    labels = vpc.get("labels") or {}
+    owner = labels.get("osacVpcOwner")
+    owner_matches = owner is None or owner == expected_owner
+    if (vpc.get("id") != vpc_id or vpc.get("name") != vpc_name or
+            labels.get("osacTenant") != params["osac_tenant_id"] or
+            labels.get("osacVirtualNetworkId") != params["osac_virtual_network_id"] or
+            not owner_matches or
+            vpc.get("tenantId") != params["tenant_id"] or
+            vpc.get("siteId") != params["site_id"] or
+            vpc.get("networkVirtualizationType") != "FNN"):
+        raise NicoError("NICo VPC identity, owner, Site or FNN mode does not match the OSAC VirtualNetwork")
+    return vpc
+
+
 def ensure_vpc(client, *, create, l3_vni=None, enforce_route_targets=False, vpc_owner="virtualNetwork"):
     p = client.params
     vpc_id = _stable_vpc_id(p["osac_tenant_id"], p["osac_virtual_network_id"], p["site_id"])
@@ -304,11 +319,7 @@ def ensure_vpc(client, *, create, l3_vni=None, enforce_route_targets=False, vpc_
     if not create and vpc is None:
         raise NicoError("parent NICo VPC is absent")
     vpc = _wait_ready(client, "vpc", vpc_id, p["timeout"], p["poll_interval"])
-    if (vpc.get("id") != vpc_id or vpc.get("name") != vpc_name or
-            any((vpc.get("labels") or {}).get(key) != value for key, value in labels.items()) or
-            vpc.get("tenantId") != p["tenant_id"] or
-            vpc.get("siteId") != p["site_id"] or vpc.get("networkVirtualizationType") != "FNN"):
-        raise NicoError("NICo VPC identity, owner, Site or FNN mode does not match the OSAC VirtualNetwork")
+    validate_vpc_identity(vpc, p, vpc_id, vpc_name, vpc_owner)
     if vpc.get("routingProfile") and vpc["routingProfile"] != p["routing_profile"]:
         raise NicoError("NICo VPC routing profile differs from the configured Site policy")
     actual_l3_vni = l3_vni_from_vpc(vpc)

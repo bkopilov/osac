@@ -18,6 +18,7 @@ Validated combinations:
 
 Rejected combinations:
   - any use of removed keys provider / overlay
+  - k8s_only with a non-empty fabricManager
   - fnnMember with anything other than netris + cudn_evpn
   - cudn_evpn with anything other than netris + nico
   - fabricManager netris without a netris config block
@@ -61,6 +62,9 @@ Returns a dict with:
 {{- end -}}
 {{- if not (has $fnnMember $allowedFNN) -}}
   {{- fail (printf "global.networking.fnnMember must be \"\" or nico (got %q)" $fnnMember) -}}
+{{- end -}}
+{{- if and (eq $k8sManager "k8s_only") (ne $fabricManager "") -}}
+  {{- fail "global.networking.k8sManager=k8s_only requires fabricManager to be empty" -}}
 {{- end -}}
 {{- if and (ne $fnnMember "") (eq $fabricManager "") -}}
   {{- fail "global.networking.fnnMember requires a non-empty fabricManager" -}}

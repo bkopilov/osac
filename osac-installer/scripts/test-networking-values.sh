@@ -544,6 +544,21 @@ render_failure \
   --set-string global.networking.netris.tenantName=test
 
 render_failure \
+  netris-with-k8s-only-expert \
+  --set global.networking.fabricManager=netris \
+  --set global.networking.k8sManager=k8s_only \
+  --set-string global.networking.netris.controllerUrl=https://netris.example.com \
+  --set-string global.networking.netris.credentials.username=test-user \
+  --set-string global.networking.netris.credentials.password="${TEST_NETRIS_PASSWORD}" \
+  --set-string global.networking.netris.siteId=1 \
+  --set-string global.networking.netris.tenantId=1 \
+  --set-string global.networking.netris.tenantName=test \
+  --set global.expertOverrides.networkClass=true \
+  --set networkClass.enabled=true \
+  --set-string networkClass.title=Custom\ network \
+  --set-string networkClass.fabricManager=netris
+
+render_failure \
   vlan-not-implemented \
   --set global.networking.fabricManager=vlan \
   --set global.networking.k8sManager=

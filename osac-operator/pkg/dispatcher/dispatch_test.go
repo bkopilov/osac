@@ -192,6 +192,34 @@ var _ = Describe("Dispatcher", func() {
 		Expect(plan.Targets[0].Manager.Name).To(Equal("netris"))
 	})
 
+	It("carries the FNN member without adding it to VirtualNetwork targets", func() {
+		stub := &stubNetworkClassClient{
+			getFunc: func(_ context.Context, _ string) (*dispatcher.NetworkClassManagers, error) {
+				return &dispatcher.NetworkClassManagers{
+					FabricManager: "netris",
+					K8sManager:    "cudn_evpn",
+					FNNMember:     "nico",
+				}, nil
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newFabricManagerConfigMap("fm-netris", "netris", "ipv4"),
+			newK8sManagerConfigMap("km-cudn-evpn", "cudn_evpn", "ipv4"),
+			newFNNManagerConfigMap("fm-nico", "nico", "ipv4"),
+		).Build()
+
+		disc, err := networkmanager.NewDiscovery(cl, "osac")
+		Expect(err).NotTo(HaveOccurred())
+
+		plan, err := dispatcher.NewDispatcher(dispatcher.NewResolver(stub, disc)).
+			Dispatch(ctx, "VirtualNetwork", "nc-test")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Targets).To(HaveLen(1))
+		Expect(plan.Targets[0].Manager.Name).To(Equal("netris"))
+		Expect(plan.FNNMember).NotTo(BeNil())
+		Expect(plan.FNNMember.Name).To(Equal("nico"))
+	})
+
 	It("dispatches every in-scope AgentlessNet resource to the fabric manager", func() {
 		stub := newStubWithManagers("agentless_net", "")
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(

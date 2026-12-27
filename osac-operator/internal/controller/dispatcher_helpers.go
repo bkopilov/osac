@@ -83,12 +83,28 @@ func resolveImplementationStrategy(
 	kind string,
 	networkClassID string,
 ) (string, error) {
+	strategy, _, err := resolveImplementationStrategyAndFNNMember(
+		ctx, resolver, kind, networkClassID,
+	)
+	return strategy, err
+}
+
+// resolveImplementationStrategyAndFNNMember also returns the resolved FNN
+// member name. Controllers include it in desired configuration hashes so adding
+// the member to an existing NetworkClass reprovisions resources even when the
+// primary implementation strategy remains unchanged.
+func resolveImplementationStrategyAndFNNMember(
+	ctx context.Context,
+	resolver *dispatcher.Resolver,
+	kind string,
+	networkClassID string,
+) (string, string, error) {
 	plan, err := resolveDispatchPlan(ctx, resolver, kind, networkClassID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if plan == nil {
-		return "", nil
+		return "", "", nil
 	}
 	target := plan.FabricTarget()
 	if target == nil {
@@ -98,9 +114,13 @@ func resolveImplementationStrategy(
 		target = plan.K8sTarget()
 	}
 	if target == nil {
-		return "", nil
+		return "", "", nil
 	}
-	return target.Manager.Name, nil
+	fnnMember := ""
+	if plan.FNNMember != nil {
+		fnnMember = plan.FNNMember.Name
+	}
+	return target.Manager.Name, fnnMember, nil
 }
 
 // listAllNetworkClasses fetches every NetworkClass from the fulfillment service,

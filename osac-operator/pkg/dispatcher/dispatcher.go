@@ -92,5 +92,10 @@ func (d *Dispatcher) Dispatch(
 		}
 	}
 
+	if resolved.FNNMember != nil {
+		fnnMember := *resolved.FNNMember
+		plan.FNNMember = &fnnMember
+	}
+
 	return plan, nil
 }
