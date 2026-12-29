@@ -138,8 +138,10 @@ export NICO_BMAAS_VNI_BY_CIDR='{"10.182.0.0/24":39,"10.182.1.0/24":40}'
 
 ### Single-DPU bare-metal provisioning
 
-In the combined profile, create the VM Subnet first. The oldest eligible
-Subnet uses Netris and CUDN EVPN. Additional Subnets automatically use the
+In the combined profile, create the VM Subnet first, then create the
+bare-metal Subnets before starting VMs. The existing CUDN EVPN API guard
+rejects additional Subnets once the first Subnet contains a VM. The oldest
+eligible Subnet uses Netris and CUDN EVPN. Additional Subnets automatically use the
 NetworkClass FNN member for bare metal. A Subnet with the existing
 `osac.openshift.io/skip-k8s-manager: "true"` annotation goes directly to
 NICo even if it is first. Existing fabric prefixes retain their manager.
