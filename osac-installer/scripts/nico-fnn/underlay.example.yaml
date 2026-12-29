@@ -1,0 +1,23 @@
+---
+# One entry per FRR pathspace on this MAT host. Replace the example IPs.
+dpus:
+  - name: dpu1
+    namespace: mat-dpu
+    interface: br-dpu
+    uplink: p0
+    localAs: 4200000000
+    routerId: 192.0.2.11
+    loopback: 192.0.2.11/32
+    address: 198.51.100.11/31
+    peer: 198.51.100.10
+    peerAs: 4200300001
+  - name: dpu2
+    namespace: mat-dpu-2
+    interface: br-dpu
+    uplink: p1
+    localAs: 4200000001
+    routerId: 192.0.2.12
+    loopback: 192.0.2.12/32
+    address: 198.51.100.13/31
+    peer: 198.51.100.12
+    peerAs: 4200300001

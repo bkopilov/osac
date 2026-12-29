@@ -11,7 +11,7 @@ from ansible_collections.nico.steps.plugins.module_utils.fnn import (
     _named_prefixes, _stable_vpc_id,
     _list,
     check_network_overlap, check_subnet_overlap, ensure_prefix, ensure_vpc, find_tenant_block, get_or_none,
-    validate_route_target, validate_subnet_block, validate_vpc_identity, validate_vn_cidr,
+    normalize_l3_vni, provider_vni, validate_route_target, validate_subnet_block, validate_vpc_identity, validate_vn_cidr,
 )
 
 
@@ -24,6 +24,8 @@ description:
   - A VirtualNetwork must be inside the tenant supernet and must not overlap
     an older NICo VirtualNetwork. It owns an FNN VPC; its NICo IP Block is the
     tenant block that the provider allocated for the supernet.
+  - Standalone VPC creation requires a provider-supplied CIDR to VNI mapping
+    in C(NICO_BMAAS_VNI_BY_CIDR). No VPC creation uses automatic allocation.
   - A Subnet must be inside its VirtualNetwork. It owns a VPC Prefix with its
     exact CIDR, cut from that IP Block.
   - A Netris-backed VirtualNetwork publishes a shared L3 VNI. A NICo Subnet
@@ -147,6 +149,8 @@ def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=
         if parent.get("routeTarget") and not validate_route_target(parent["routeTarget"], parent.get("l3Vni")):
             raise NicoError("parent VirtualNetwork route-target does not match its L3 VNI")
         netris_owned = bool(parent.get("netrisOwned"))
+        if netris_owned and normalize_l3_vni(parent.get("l3Vni")) is None:
+            raise NicoError("the parent VirtualNetwork L3 VNI is missing or invalid")
         subnet = validate_subnet_block(client, identity["ipBlockId"], parent["observedCidr"])
         check_subnet_overlap(subnet, p["osac_resource_uid"], p["osac_resource_created"], peer_subnets or [])
         try:
@@ -181,7 +185,10 @@ def reconcile(client, kind, state, saved, parent=None, peers=None, peer_subnets=
         ip_block_id = find_tenant_block(client, p["tenant_supernet"])
         if saved.get("ipBlockId") and saved["ipBlockId"] != ip_block_id:
             raise NicoError("NICo IP Block differs from saved provider identity")
-        vpc = ensure_vpc(client, create=True)
+        assigned = provider_vni(p.get("vni_by_cidr", "{}"), network, p["tenant_supernet"])
+        if assigned is not None and saved.get("l3Vni") and saved["l3Vni"] != assigned:
+            raise NicoError("provider L3 VNI differs from the saved VirtualNetwork")
+        vpc = ensure_vpc(client, create=True, l3_vni=assigned, enforce_route_targets=assigned is not None)
         return dict(identity, ipBlockId=ip_block_id, observedCidr=str(network),
                     l3Vni=vpc["l3Vni"], routeTarget=vpc["routeTarget"])
 
@@ -259,7 +266,8 @@ def main():
                        osac_resource_uid=metadata["uid"],
                        osac_resource_created=metadata["creationTimestamp"])
         else:
-            env.update(osac_virtual_network_id=labels["osac.openshift.io/virtualnetwork-uuid"],
+            env.update(vni_by_cidr=os.getenv("NICO_BMAAS_VNI_BY_CIDR", "{}"),
+                       osac_virtual_network_id=labels["osac.openshift.io/virtualnetwork-uuid"],
                        osac_virtual_network_cidr=resource["spec"]["ipv4Cidr"],
                        osac_resource_uid=metadata["uid"],
                        osac_resource_created=metadata["creationTimestamp"])

@@ -98,6 +98,84 @@ can illustrate the AAP injector, but it targets NICo as the fabric manager; a
 combined Netris + NICo deployment needs the same credential contract with the
 Netris fabric manager selected by the NetworkClass.
 
+### Manual NICo VPC VNIs
+
+Every new OSAC FNN VPC sends an explicit VNI. Both the import and export
+overrides include a literal `0:<VNI>` alongside the named profile's other
+targets. The NICo tenant client needs read access to the Site routing profile.
+
+1. Reserve manual VNIs in the NICo pool for the chosen profile. For a new
+   site, merge [the example TOML](../scripts/nico-fnn/manual-vni.toml) into
+   the complete `nico-api.siteConfig.nicoApiSiteConfig` string in your NICo
+   deployment and apply it with the site's usual Helm release. Replace the
+   corresponding pool sections, preserving unrelated settings. Set
+   `auto_assign = false` on every VPC range. The example reserves 39 and 40
+   for external VPCs and 100 and 101 for internal VPCs. Ends are exclusive.
+   Leave the infrastructure pool `pools.vni` unchanged.
+2. On an existing NICo site, have the site operator verify the actual pool
+   reservations and migrate automatic entries before reusing them. Updating
+   site TOML alone does not change previously initialized database rows.
+   OSAC never rewrites the NICo database or reallocates existing VPCs.
+3. Select the source of the VNI according to the NetworkClass.
+   * With Netris as fabric manager and a `consumer: nico` Subnet, reserve
+     the Netris L3 VNI range in the appropriate manual NICo pool. The
+     Subnet uses the parent VirtualNetwork's `l3Vni` and fails if it is
+     missing. A standalone mapping cannot override it.
+   * With NICo as fabric manager, inject `NICO_BMAAS_VNI_BY_CIDR` from the
+     provider AAP credential. Map each approved VirtualNetwork CIDR, including
+     the default network, to a distinct integer from 1 to 16777215 in the
+     reserved pool. Use the same assignments on redeploy. Existing VPCs
+     without a mapping remain readable. An unmapped new network fails
+     before OSAC sends a create request.
+
+For the NICo-only dev-full pilot, export the map before
+`install-nico-fabric-pilot` or `redeploy-nico-pilot`. The installer checks the
+default network and injects the map into the pilot credential.
+
+```bash
+export NICO_BMAAS_VNI_BY_CIDR='{"10.182.0.0/24":39,"10.182.1.0/24":40}'
+```
+
+### Install a numbered BGP underlay on Machine-a-Tron
+
+This optional provider step runs on the MAT host before tenant provisioning.
+Use a trusted checkout with Python 3, PyYAML, iproute2 and systemd. Each DPU
+needs a running `frr@<name>.service` with zebra and bgpd, a matching FRR
+pathspace, and `NetworkNamespacePath=/run/netns/<namespace>`. Bring up the
+bridge and attach its uplink first. Configure the opposite /31 and reciprocal
+ASNs on the fabric leaf, with IPv4 unicast and EVPN enabled.
+
+Copy [the two-DPU example](../scripts/nico-fnn/underlay.example.yaml) and
+replace the documentation addresses with the provider's link and VTEP
+assignments. Each `routerId` must match its /32 `loopback` and MAT VTEP.
+Use one file per host. From the repository root on that host, run the
+following commands with the absolute path to your edited YAML.
+
+```bash
+sudo make -C osac-installer check-nico-fnn-underlay UNDERLAY_YAML=/etc/mat/underlay.yaml
+sudo make -C osac-installer install-nico-fnn-underlay UNDERLAY_YAML=/etc/mat/underlay.yaml
+for dpu in dpu1 dpu2; do
+  sudo vtysh -N "$dpu" -c 'show bgp ipv4 unicast summary'
+  sudo vtysh -N "$dpu" -c 'show bgp l2vpn evpn summary'
+done
+```
+
+Both targets validate all entries, namespace bindings, uplinks, existing
+peers and FRR syntax before any writes. Installation adds the addresses and
+an FRR fragment at `/etc/frr/<name>/osac-underlay.conf`. An
+`osac-underlay.conf` drop-in for each FRR unit restores them at service start.
+The installer leaves matching peers under their current management and
+refuses conflicting configurations. It never restarts FRR or saves the full
+running configuration. A runtime failure can leave some DPUs configured.
+Inspect the reported DPU before retrying.
+
+The new peer trusts inbound routes from the provider leaf. IPv4 export is
+limited to the local VTEP and EVPN export to locally originated paths.
+Confirm both summaries show an established peer with numeric prefix counts.
+FNN manages tenant VRFs and route targets separately when a DPU is assigned.
+After attachment, check the tenant VRF's VNI and both `0:<VNI>` targets in
+`vtysh -N <name> -c 'show running-config'`.
+
 ## Netris example
 
 ```yaml

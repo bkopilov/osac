@@ -34,6 +34,7 @@ def params(**overrides):
         "subnet_id": "",
         "flat_ipv4_cidr": "",
         "routing_profile": "external",
+        "vni_by_cidr": '{"10.182.1.0/24":8192}',
         "timeout": 1,
         "poll_interval": 1,
     }
@@ -107,7 +108,7 @@ class FakeClient:
             self.posts.append((path, body))
             self.vpc = {
                 **body,
-                "vni": body.get("vni", 8192),
+                "vni": body["vni"],
                 "routingProfileOverrides": (
                     {field: [{**entry, "vniSelf": False} for entry in entries]
                      for field, entries in body["routingProfileOverrides"].items()}
@@ -136,6 +137,51 @@ def peer(name, cidr, created, uid=None, phase="Ready", strategy="nico", deleting
     if deleting:
         metadata["deletionTimestamp"] = "2026-12-10T11:00:00Z"
     return {"metadata": metadata, "spec": {"ipv4Cidr": cidr}, "status": {"phase": phase}}
+
+
+@pytest.mark.parametrize("mapping", [
+    '{"10.182.1.0/24":39,"10.182.1.0/24":40}', '{"10.182.1.1/24":39}',
+    "{}", "[]", "bad", '{"10.182.2.0/24":39}', '{"10.182.1.0/24":true}',
+    '{"10.182.1.0/24":1.2}', '{"10.182.1.0/24":0}', '{"10.182.1.0/24":16777216}',
+    '{"10.182.1.0/24":39,"10.182.2.0/24":39}', '{"10.181.0.0/24":39}',
+])
+def test_no_auto_allocation_when_provider_mapping_is_missing_or_invalid(mapping):
+    client = FakeClient(params(vni_by_cidr=mapping))
+    with pytest.raises(nico.NicoError, match="NICO_BMAAS_VNI_BY_CIDR"):
+        manager().reconcile(client, "VirtualNetwork", "present", {})
+    assert not client.posts
+
+
+def test_standalone_explicit_vni_and_profile_targets():
+    client = FakeClient(params(vni_by_cidr='{"10.182.1.0/24":39}'))
+    saved = manager().reconcile(client, "VirtualNetwork", "present", {})
+    body = client.posts[0][1]
+    assert saved["routeTarget"] == "0:39"
+    assert body["vni"] == 39
+    for field in ("routeTargetImports", "routeTargetsOnExports"):
+        assert body["routingProfileOverrides"][field] == [
+            *client.routing_profile["config"][field], {"asn": 0, "vni": 39}]
+    client.params["vni_by_cidr"] = '{"10.182.1.0/24":40}'
+    with pytest.raises(nico.NicoError, match="saved VirtualNetwork"):
+        manager().reconcile(client, "VirtualNetwork", "present", saved)
+    assert len(client.posts) == 1
+
+
+def test_netris_parent_takes_precedence_over_standalone_mapping():
+    client = FakeClient(params(vni_by_cidr='{"10.182.1.0/24":39}'))
+    parent = {"netrisOwned": True, "observedCidr": "10.182.1.0/24",
+              "l3Vni": 8192, "routeTarget": "0:8192"}
+    subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
+    assert client.posts[0][1]["vni"] == 8192
+    assert subnet["routeTarget"] == "0:8192"
+
+
+def test_missing_netris_vni_does_not_use_standalone_mapping_or_cleanup():
+    client = FakeClient(params())
+    parent = {"netrisOwned": True, "observedCidr": "10.182.1.0/24"}
+    with pytest.raises(nico.NicoError, match="L3 VNI"):
+        manager().reconcile(client, "Subnet", "present", {}, parent)
+    assert not client.posts and not client.deletes
 
 
 def test_virtual_network_uses_the_tenant_supernet_block():
@@ -315,7 +361,7 @@ def test_nico_only_vpc_does_not_require_routing_profile_overrides():
 
     client = FakeClient(params())
 
-    vpc = fnn.ensure_vpc(client, create=True)
+    vpc = fnn.ensure_vpc(client, create=True, l3_vni=8192)
     client.vpc.pop("routingProfileOverrides")
 
     result = fnn.ensure_vpc(client, create=False)
@@ -327,6 +373,10 @@ def test_nico_only_vpc_does_not_require_routing_profile_overrides():
 def test_nico_only_subnet_accepts_a_parent_vni_without_overrides():
     client = FakeClient(params())
     parent = manager().reconcile(client, "VirtualNetwork", "present", {})
+    # Simulate a pre-upgrade VPC. Legacy reads must not force recreation.
+    client.vpc["routingProfileOverrides"] = None
+    client.params.pop("vni_by_cidr")
+    assert manager().reconcile(client, "VirtualNetwork", "present", parent) == parent
 
     subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
 

@@ -48,6 +48,18 @@ except ValueError:
     sys.exit(1)
 sys.exit(0 if network.version == 4 and 24 <= network.prefixlen <= 28 and network.subnet_of(ip_network(sys.argv[2])) else 1)
 PYTHON
+# Require an explicit external-vpc-vni reservation before building or installing.
+PYTHONPATH="${repo_dir}/osac-aap/collections" python3 -B - "${default_cidr}" "${tenant_supernet}" <<'PYTHON' || fail "set NICO_BMAAS_VNI_BY_CIDR with a unique manual VNI for each network including ${default_cidr}"
+import os
+import sys
+from ansible_collections.nico.steps.plugins.module_utils.fnn import NicoError, provider_vni
+
+try:
+    vni = provider_vni(os.environ.get("NICO_BMAAS_VNI_BY_CIDR", "{}"), sys.argv[1], sys.argv[2])
+except NicoError:
+    sys.exit(1)
+sys.exit(1 if vni is None else 0)
+PYTHON
 [[ -s "${HOME}/.local/share/nico-pilot/ca-bundle.crt" && -s "${HOME}/.local/share/nico-pilot/ncx-service-secret.txt" ]] || fail "missing NICo pilot credential files"
 # Fail closed on Helm errors and preserve an existing singleton NetworkClass.
 releases="$(helm -n "${namespace}" list --all --filter '^osac$' -o json)"

@@ -1,0 +1,9 @@
+# Merge into the NICo API site TOML before initializing a fresh site.
+# End is exclusive. Choose disjoint ranges reserved by the fabric operator.
+[pools.external-vpc-vni]
+type = "integer"
+ranges = [{ start = "39", end = "41", auto_assign = false }]
+
+[pools.vpc-vni]
+type = "integer"
+ranges = [{ start = "100", end = "102", auto_assign = false }]

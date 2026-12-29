@@ -349,6 +349,16 @@ install-nico-fabric-pilot: ## Install the NICo-managed Launchpad demo on a fresh
 	@test "$(PLATFORM)/$(PROFILE)/$(NS)" = kind/dev-full/osac
 	$(MAKE) redeploy-nico-pilot
 
+.PHONY: check-nico-fnn-underlay install-nico-fnn-underlay nico-fnn-underlay-test
+check-nico-fnn-underlay: ## Check numbered eBGP YAML on the MAT host without changing FRR
+	python3 scripts/nico-fnn/underlay.py "$${UNDERLAY_YAML:?set UNDERLAY_YAML to the provider YAML path}"
+
+install-nico-fnn-underlay: ## Install numbered eBGP YAML on the MAT host after preflight
+	python3 scripts/nico-fnn/underlay.py --apply "$${UNDERLAY_YAML:?set UNDERLAY_YAML to the provider YAML path}"
+
+nico-fnn-underlay-test: ## Test MAT underlay validation and FRR installation
+	python3 scripts/nico-fnn/test_underlay.py
+
 .PHONY: nico-pilot-redeploy-test
 nico-pilot-redeploy-test: ## Test the NICo pilot redeploy guards and command wiring
 	python3 scripts/dev-full/test-redeploy-nico-pilot.py

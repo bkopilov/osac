@@ -187,6 +187,7 @@ def main():
             "NICO_BMAAS_SITE_ID": SITE_ID,
             "NICO_BMAAS_TENANT_SUPERNET": TENANT_SUPERNET,
             "NICO_BMAAS_ROUTING_PROFILE": "external",
+            "NICO_BMAAS_VNI_BY_CIDR": os.environ["NICO_BMAAS_VNI_BY_CIDR"],
             "NICO_BMAAS_PILOT_ALLOW_UNENFORCED_SECURITY_GROUPS": "true",
             "NICO_BMAAS_TENANT_CLIENT_ID": "ncx-service",
             "NICO_BMAAS_PROVIDER_CLIENT_ID": "ncx-service",

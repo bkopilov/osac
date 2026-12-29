@@ -33,14 +33,21 @@ Expect the Ready `gb300-nvl72` Instance Type and the CentOS operating system syn
 
 Choose **two nonoverlapping CIDRs** inside the supernet: the onboarding default network (`10.182.0.0/24` by default) and this workload, for example `10.182.1.0/24`. OSAC rejects a VirtualNetwork that overlaps an older one, also across OSAC tenants, because all of them share the tenant block.
 
+Reserve a distinct manual VNI for each CIDR in the external NICo VPC pool.
+Follow [the manual VNI setup](../../osac-installer/docs/network-backend.md#manual-nico-vpc-vnis)
+before deploying. This example uses VNI 39 for the default and 40 for the
+workload. Substitute the actual reservations for your site.
+
 ## 2. OSAC admin · install the NICo deployment
 
 Use a **fresh Launchpad pilot VM or fresh dev-full Kind cluster** with NICo connectivity. The deployment NetworkClass is immutable once created. Keep the previous pilot available for comparison. The VM needs normal dev-full tooling, Docker, uv, Python with PyYAML, jq, and the pilot credential files. See the [dev-full installer guide](../../osac-installer/README.md).
 
 ```bash
 cd "$HOME/src/osac"
-branch=osac-7351-nico-fnn-pilot
-git fetch https://github.com/vladikr/osac.git "$branch"
+export NICO_PILOT_GITHUB_REPO="${NICO_PILOT_GITHUB_REPO:-vladikr/osac}"
+export NICO_PILOT_BRANCH="${NICO_PILOT_BRANCH:-osac-7351-nico-fnn-pilot}"
+branch="$NICO_PILOT_BRANCH"
+git fetch "https://github.com/$NICO_PILOT_GITHUB_REPO.git" "$branch"
 git switch "$branch" || git switch -c "$branch" FETCH_HEAD
 git merge --ff-only FETCH_HEAD
 export KUBECONFIG="$HOME/.kube/osac-dev-kind-root.kubeconfig"
@@ -50,6 +57,7 @@ test -s "$HOME/.local/share/nico-pilot/ca-bundle.crt" &&
 # Optional: the default network is 10.182.0.0/24, a /24 through /28 inside
 # the tenant supernet.
 # export NICO_PILOT_DEFAULT_CIDR=10.182.0.0/24
+export NICO_BMAAS_VNI_BY_CIDR='{"10.182.0.0/24":39,"10.182.1.0/24":40}'
 make -C osac-installer install-infra PLATFORM=kind PROFILE=dev-full NS=osac
 make -C osac-installer install-nico-fabric-pilot PLATFORM=kind PROFILE=dev-full NS=osac
 ```
@@ -160,12 +168,12 @@ Subnet          Ready  backendNetworkId=<prefix>
 ```bash
 read -rp 'VPC ID from VirtualNetwork status: ' vpc
 read -rp 'Prefix ID from Subnet status: ' prefix
-nicocli --org ncx vpc get "$vpc" | jq '{id,siteId,tenantId,status,routingProfile,networkVirtualizationType,labels}'
+nicocli --org ncx vpc get "$vpc" | jq '{id,siteId,tenantId,status,vni,routingProfile,routingProfileOverrides,networkVirtualizationType,labels}'
 nicocli --org ncx vpc-prefix list | jq --arg id "$prefix" \
   '[.[] | select(.id == $id) | {id,name,status,vpcId,siteId,prefix,ipBlockId}]'
 ```
 
-Expect a Ready `FNN` VPC with routing profile `external`, ownership label `osacVirtualNetworkId=<vn>`, and one matching Ready prefix with `name=osac-<subnet>` and `ipBlockId=<block>`. Each provider object has an owning OSAC network CR. These CRs replace the earlier pilot's separate network records.
+For the example workload, verify `vni: 40` and literal target `0:40` in both import and export overrides. Expect a Ready `FNN` VPC with routing profile `external`, ownership label `osacVirtualNetworkId=<vn>`, and one matching Ready prefix with `name=osac-<subnet>` and `ipBlockId=<block>`. Each provider object has an owning OSAC network CR. These CRs replace the earlier pilot's separate network records.
 
 ## 5. Tenant · request the tray and log in
 

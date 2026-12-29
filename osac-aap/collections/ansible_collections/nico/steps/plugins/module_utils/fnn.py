@@ -268,7 +268,7 @@ def find_tenant_block(client, supernet):
 
 
 def normalize_l3_vni(value):
-    if isinstance(value, bool) or value is None:
+    if type(value) not in (int, str) or (isinstance(value, str) and not value.isdecimal()):
         return None
     try:
         vni = int(value)
@@ -277,6 +277,29 @@ def normalize_l3_vni(value):
     if not 1 <= vni <= 16777215:
         return None
     return vni
+
+
+def provider_vni(mapping, network, supernet):
+    """Resolve a standalone VN from the provider credential, never tenant input."""
+    def unique_keys(items):
+        result = dict(items)
+        if len(result) != len(items):
+            raise ValueError
+        return result
+
+    try:
+        assignments = json.loads(mapping, object_pairs_hook=unique_keys)
+        if not isinstance(assignments, dict):
+            raise ValueError
+        used = set()
+        for cidr, vni in assignments.items():
+            block = validate_vn_cidr(cidr, supernet)
+            if str(block) != cidr or type(vni) is not int or normalize_l3_vni(vni) is None or vni in used:
+                raise ValueError
+            used.add(vni)
+    except (TypeError, ValueError, NicoError) as exc:
+        raise NicoError("invalid NICO_BMAAS_VNI_BY_CIDR: expected canonical tenant CIDRs and unique integer VNIs") from exc
+    return assignments.get(str(network))
 
 
 def l3_vni_from_vpc(vpc):
@@ -385,20 +408,17 @@ def ensure_vpc(client, *, create, l3_vni=None, enforce_route_targets=False, vpc_
         _wait_absent(client, "vpc", vpc_id, p["timeout"], p["poll_interval"])
         vpc = None
     if vpc is None and create:
-        profile_targets = None
-        if enforce_route_targets:
-            if expected_l3_vni is None:
-                raise NicoError("the parent VirtualNetwork L3 VNI is required for NICo route-target enforcement")
-            profile_targets = configured_routing_profile_targets(client)
+        if expected_l3_vni is None:
+            raise NicoError("NICo VPC creation requires an explicit L3 VNI from the parent or NICO_BMAAS_VNI_BY_CIDR")
+        # All new VPCs carry a literal RT. Legacy objects can still be read
+        # without overrides when the provider has not configured a mapping.
+        enforce_route_targets = True
+        profile_targets = configured_routing_profile_targets(client)
         body = {"id": vpc_id, "name": vpc_name, "siteId": p["site_id"],
                 "networkVirtualizationType": "FNN", "labels": labels,
                 "routingProfile": p["routing_profile"]}
-        if expected_l3_vni:
-            body["vni"] = expected_l3_vni
-        if enforce_route_targets:
-            body["routingProfileOverrides"] = expected_routing_profile_overrides(
-                expected_l3_vni, profile_targets
-            )
+        body["vni"] = expected_l3_vni
+        body["routingProfileOverrides"] = expected_routing_profile_overrides(expected_l3_vni, profile_targets)
         try:
             client.request("tenant", "POST", "vpc", body)
         except NicoError as exc:

@@ -77,6 +77,7 @@ case "$1" in *configure-nico-fnn-pilot.py) echo credentials >> "$CALLS" ;; *) ex
             NICO_PILOT_GITHUB_REPO="vladikr/osac",
             NICO_PILOT_BRANCH="osac-7351-nico-fnn-pilot",
             NICO_PILOT_CONTAINER_TOOL="docker",
+            NICO_BMAAS_VNI_BY_CIDR='{"10.182.0.0/24":39,"10.182.1.0/24":40}',
             FAKE_CONTEXT="kind-osac-dev",
             FAKE_RELEASES="[]",
         )
@@ -147,6 +148,16 @@ case "$1" in *configure-nico-fnn-pilot.py) echo credentials >> "$CALLS" ;; *) ex
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("inside 10.182.0.0/16", result.stderr)
                 self.assertNotIn("git -C", self.calls_text())
+
+    def test_missing_or_invalid_explicit_vni_stops_before_build(self):
+        for mapping in ("{}", "invalid", '{"10.182.0.0/24":false}', '{"10.182.0.0/24":16777216}',
+                        '{"10.182.0.0/24":39,"10.182.1.0/24":39}'):
+            with self.subTest(mapping=mapping):
+                self.env["NICO_BMAAS_VNI_BY_CIDR"] = mapping
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("NICO_BMAAS_VNI_BY_CIDR", result.stderr)
+                self.assertNotIn("image-build", self.calls_text())
 
     def test_wrong_cluster_stops_before_fetch_or_deploy(self):
         self.env["FAKE_CONTEXT"] = "nico-hub"
