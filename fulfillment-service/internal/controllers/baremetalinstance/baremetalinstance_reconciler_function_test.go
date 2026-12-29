@@ -838,10 +838,8 @@ var _ = Describe("mutateBMI", func() {
 									Id: "sg-2",
 								}.Build(),
 							},
-							Interface:      new("data-0"),
-							Device:         new("MT43244 BlueField-3 integrated ConnectX-7 network controller"),
-							DeviceInstance: new(int32(0)),
-							Primary:        new(true),
+							Interface: new("data-0"),
+							Primary:   new(true),
 						}.Build(),
 					},
 				}.Build(),
@@ -855,9 +853,6 @@ var _ = Describe("mutateBMI", func() {
 		Expect(obj.Spec.NetworkAttachments[0].SubnetRef).To(Equal("subnet-1"))
 		Expect(obj.Spec.NetworkAttachments[0].SecurityGroupRefs).To(Equal([]string{"sg-1", "sg-2"}))
 		Expect(obj.Spec.NetworkAttachments[0].Interface).To(Equal("data-0"))
-		Expect(obj.Spec.NetworkAttachments[0].Device).To(Equal("MT43244 BlueField-3 integrated ConnectX-7 network controller"))
-		Expect(obj.Spec.NetworkAttachments[0].DeviceInstance).NotTo(BeNil())
-		Expect(*obj.Spec.NetworkAttachments[0].DeviceInstance).To(Equal(int32(0)))
 		Expect(obj.Spec.NetworkAttachments[0].Primary).To(BeTrue())
 	})
 

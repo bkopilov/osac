@@ -108,7 +108,10 @@ def has_active_sibling_subnets(params, peer_subnets):
             continue
         if metadata.get("deletionTimestamp"):
             continue
-        if spec.get("virtualNetwork") == parent:
+        # The shared Netris/CUDN subnet does not own a NICo prefix.
+        # Keep unknown siblings until their controller has chosen a manager.
+        strategy = (metadata.get("annotations") or {}).get("osac.openshift.io/implementation-strategy")
+        if spec.get("virtualNetwork") == parent and strategy in (None, "", "nico"):
             return True
     return False
 

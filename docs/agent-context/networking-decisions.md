@@ -118,8 +118,9 @@ reverse-reference guards when deleting shared resources or replacing NetworkClas
 ## NICo FNN shared-network implementation status
 
 The Netris + NICo + CUDN EVPN profile extends the pluggable-manager contract
-with an optional FNN member. Netris remains the VirtualNetwork fabric manager;
-consumer-selected NICo Subnets create the NICo VPC representation for the same
+with an optional FNN member. Netris owns the VirtualNetwork and the first
+eligible CUDN Subnet. The operator automatically assigns new bare-metal
+prefixes to the FNN member. NICo creates a VPC representation for the same
 tenant network and enforce the Netris L3 VNI and `0:<VNI>` route targets. When
 an existing NetworkClass gains an FNN member, VirtualNetwork desired-config
 hashing includes that member so the network reprovisions and saves the VNI before
@@ -134,15 +135,16 @@ The NICo Site must reserve the Netris VNI range in an explicit-request pool
 `external-vpc-vni` for external profiles). NICo VPC route-target overrides
 merge the literal Netris target with the named routing profile's existing
 imports and exports, and validation requires exactly one matching literal
-target while preserving additional shared targets. NICo-consumer Subnets do not
-consume the VirtualNetwork's singleton `cudn_evpn` sequencing slot.
+target while preserving additional shared targets. Each NICo bare-metal host
+has one DPU. Instance creation sends one physical interface with the VPC
+prefix ID. NICo selects the device on the allocated host.
 NICo BMaaS keeps the create POST single-authorized, but a failed or canceled
 create job is rerun without authorization to adopt an existing Instance or prove
 absence; only confirmed absence authorizes a fresh POST. Cleanup without a
 saved Instance ID discovers the Instance by its BMI-owned name and label. NICo
 polling retries transient connection and server failures until its deadline, and
-Subnet deletion removes an empty VPC only when no active sibling Subnet still
-uses the same VirtualNetwork. VirtualNetwork provisioning persists a short-lived
+Subnet deletion keeps the empty NICo VPC while an active sibling may still
+need a NICo prefix. VirtualNetwork provisioning persists a short-lived
 launch claim and correlates the AAP job by a stable launch ID, so an operator
 restart after AAP accepts a job recovers that job instead of launching a second
 fabric create.

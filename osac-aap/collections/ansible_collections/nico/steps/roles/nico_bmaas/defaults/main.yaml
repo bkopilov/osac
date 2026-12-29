@@ -16,8 +16,6 @@ nico_bmaas_vpc_id: "{{ lookup('ansible.builtin.env', 'NICO_BMAAS_VPC_ID') }}"
 nico_bmaas_instance_type_id: "{{ lookup('ansible.builtin.env', 'NICO_BMAAS_INSTANCE_TYPE_ID') }}"
 # Pin a pilot to one approved Machine instead of using an Instance Type pool.
 nico_bmaas_target_machine_id: "{{ lookup('ansible.builtin.env', 'NICO_BMAAS_TARGET_MACHINE_ID') }}"
-nico_bmaas_target_device_id: "{{ bare_metal_instance.spec.networkAttachments[0].device | default('') }}"
-nico_bmaas_target_device_instance: "{{ bare_metal_instance.spec.networkAttachments[0].deviceInstance | default(-1) | int }}"
 nico_bmaas_subnet_id: "{{ lookup('ansible.builtin.env', 'NICO_BMAAS_SUBNET_ID') }}"
 nico_bmaas_vpc_prefix_id: "{{ lookup('ansible.builtin.env', 'NICO_BMAAS_VPC_PREFIX_ID') }}"
 # FNN pilot: attach to the VPC and exact Prefix that the OSAC fabric manager

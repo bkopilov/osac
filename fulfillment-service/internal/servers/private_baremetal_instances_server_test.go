@@ -3366,24 +3366,8 @@ var _ = Describe("Private bare metal instances server", func() {
 			Entry("rejects a pool at a different site", "site-b"),
 		)
 
-		It("allows a legacy pre-created NICo VPC and Prefix without Subnet FNN state", func() {
-			subnet := privatev1.Subnet_builder{
-				Spec: privatev1.SubnetSpec_builder{}.Build(),
-			}.Build()
-			attachment := privatev1.BareMetalNetworkAttachment_builder{}.Build()
-
-			err := applyAndValidateNicoDPUAttachment(subnet, attachment, "test")
-
-			Expect(err).NotTo(HaveOccurred())
-		})
-
 		It("allows the NICo template to own fabric programming for a resolved tenant subnet", func() {
 			subnetID, sgID := createSubnet(new("nico"), nil)
-			subnet, err := subnetDao.Get().SetId(subnetID).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			subnet.GetObject().GetSpec().SetConsumer("nico")
-			_, err = subnetDao.Update().SetObject(subnet.GetObject()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
 			targetsDao, err := dao.NewGenericDAO[*privatev1.BareMetalPlacementTarget]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
 			target, err := targetsDao.Create().SetObject(&privatev1.BareMetalPlacementTarget{

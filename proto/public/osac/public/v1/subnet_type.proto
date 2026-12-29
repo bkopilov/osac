@@ -103,30 +103,6 @@ message SubnetSpec {
       expression: "this == ''"
     }
   ];
-
-  // Selects which available manager realizes this CIDR. An empty value keeps
-  // the NetworkClass's default Subnet dispatch. The supported value is "nico",
-  // which selects the NetworkClass's fnn_member and realizes the prefix only on
-  // NICo FNN. This field is immutable after creation.
-  optional string consumer = 4 [
-    (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).cel = {
-      id: "subnet_consumer"
-      message: "consumer must be empty or nico"
-      expression: "this == '' || this == 'nico'"
-    }
-  ];
-
-  // NICo device (DPU) that owns this prefix. Leave empty to let NICo select a
-  // DPU. A BareMetalInstance attachment may pin the same device.
-  optional string dpu = 5 [(google.api.field_behavior) = IMMUTABLE];
-
-  // NICo device_instance for a host with multiple DPUs. Only the primary
-  // instance, 0, is currently supported.
-  optional int32 device_instance = 6 [
-    (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).int32.lte = 0
-  ];
 }
 
 // Represents the current operational state of a Subnet.

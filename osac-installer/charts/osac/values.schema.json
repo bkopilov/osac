@@ -500,7 +500,7 @@
             },
             "fnnMembers": {
               "type": "object",
-              "description": "Map of FNN member name → registration. An FNN member is selected by a Subnet consumer and programs DPU/HBN routing without replacing fabricManager.",
+              "description": "Map of FNN member name → registration. The NetworkClass FNN member automatically programs DPU/HBN routing for bare-metal prefixes.",
               "additionalProperties": {
                 "type": "object",
                 "properties": {

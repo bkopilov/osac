@@ -46,6 +46,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/helpers"
 	"github.com/osac-project/osac/osac-operator/pkg/dispatcher"
+	"github.com/osac-project/osac/osac-operator/pkg/networkmanager"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -212,7 +213,13 @@ func (r *SubnetReconciler) getParentVirtualNetwork(ctx context.Context, subnet *
 	return &vnetList.Items[0], ctrl.Result{}, nil
 }
 
-func resolveK8sCleanupStrategy(subnet *v1alpha1.Subnet, configuredK8sTarget *dispatcher.DispatchTarget) (string, *dispatcher.DispatchTarget, error) {
+func resolveK8sCleanupStrategy(
+	subnet *v1alpha1.Subnet, plan *dispatcher.DispatchPlan, configuredK8sTarget *dispatcher.DispatchTarget,
+) (string, *dispatcher.DispatchTarget, error) {
+	// A DPU prefix never owns a shared CUDN or participates in its handoff.
+	if target := plan.FabricTarget(); target != nil && target.Manager.Type == networkmanager.FNNMember {
+		configuredK8sTarget = nil
+	}
 	k8sCleanupStrategy := subnet.Annotations[osacK8sCleanupStrategyAnnotation]
 	if k8sCleanupStrategy == "" && subnet.Annotations[osacK8sImplementationStrategyAnnotation] == cudnEVPNManagerName {
 		// Upgrade older dual-dispatch Subnets before their provision-target annotation can be cleared.
@@ -285,22 +292,12 @@ func (r *SubnetReconciler) handleUpdate(ctx context.Context, subnet *v1alpha1.Su
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	plan, err = dispatcher.SelectSubnetConsumerPlan(
-		ctx,
-		r.Resolver,
-		vnet.Spec.NetworkClass,
-		plan,
-		subnet.Spec.Consumer,
-	)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
 	configuredK8sTarget := plan.K8sTarget()
-	k8sCleanupStrategy, staleTargetCheck, err := resolveK8sCleanupStrategy(subnet, configuredK8sTarget)
+	plan, err = r.applySequentialProvisioningPolicy(ctx, subnet, plan)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	plan, err = r.applySequentialProvisioningPolicy(ctx, subnet, plan)
+	k8sCleanupStrategy, staleTargetCheck, err := resolveK8sCleanupStrategy(subnet, plan, configuredK8sTarget)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -414,14 +411,11 @@ func (r *SubnetReconciler) applySequentialProvisioningPolicy(
 	if k8sTarget == nil || k8sTarget.Manager.Name != cudnEVPNManagerName {
 		return plan, nil
 	}
-	if subnet.Annotations[osacSkipK8sManagerAnnotation] == labelValueTrue {
-		return withoutK8sTarget(plan), nil
-	}
-	if subnet.Spec.Consumer == "nico" {
-		if hasK8sTargetHistory(subnet) {
-			return plan, nil
-		}
-		return withoutK8sTarget(plan), nil
+	// Keep previously assigned DPU prefixes on the same manager even after
+	// the original CUDN owner disappears. Never move an existing fabric CIDR
+	// to the FNN member when upgrading a NetworkClass.
+	if subnet.Annotations[osacSkipK8sManagerAnnotation] == labelValueTrue || usesFNNMember(subnet, plan) {
+		return bareMetalSubnetPlan(subnet, plan), nil
 	}
 
 	reader := r.APIReader
@@ -437,7 +431,7 @@ func (r *SubnetReconciler) applySequentialProvisioningPolicy(
 	for i := range subnetList.Items {
 		candidate := &subnetList.Items[i]
 		if candidate.Spec.VirtualNetwork != subnet.Spec.VirtualNetwork ||
-			candidate.Spec.Consumer == "nico" ||
+			usesFNNMember(candidate, plan) ||
 			candidate.Annotations[osacSkipK8sManagerAnnotation] == labelValueTrue {
 			continue
 		}
@@ -454,7 +448,7 @@ func (r *SubnetReconciler) applySequentialProvisioningPolicy(
 	if oldestOperatorSubnet(candidates).Name == subnet.Name || hasK8sTargetHistory(subnet) {
 		return plan, nil
 	}
-	return withoutK8sTarget(plan), nil
+	return bareMetalSubnetPlan(subnet, plan), nil
 }
 
 func oldestOperatorSubnet(subnets []*v1alpha1.Subnet) *v1alpha1.Subnet {
@@ -484,6 +478,20 @@ func hasK8sTargetHistory(subnet *v1alpha1.Subnet) bool {
 		}
 	}
 	return false
+}
+
+func usesFNNMember(subnet *v1alpha1.Subnet, plan *dispatcher.DispatchPlan) bool {
+	return plan.FNNMember != nil && subnet.Annotations[osacImplementationStrategyAnnotation] == plan.FNNMember.Name
+}
+
+func bareMetalSubnetPlan(subnet *v1alpha1.Subnet, plan *dispatcher.DispatchPlan) *dispatcher.DispatchPlan {
+	owner := subnet.Annotations[osacImplementationStrategyAnnotation]
+	if plan.FNNMember != nil && (owner == "" || owner == plan.FNNMember.Name) {
+		return &dispatcher.DispatchPlan{Targets: []dispatcher.DispatchTarget{{
+			Role: dispatcher.ManagerRoleFabric, Manager: *plan.FNNMember,
+		}}}
+	}
+	return withoutK8sTarget(plan)
 }
 
 func withoutK8sTarget(plan *dispatcher.DispatchPlan) *dispatcher.DispatchPlan {

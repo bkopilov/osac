@@ -160,28 +160,60 @@ var _ = Describe("Subnet sequential provisioning policy", func() {
 		Expect(result.K8sTarget()).NotTo(BeNil())
 	})
 
-	It("ignores an older NICo Subnet when selecting the CUDN owner", func() {
-		current := sequentialSubnet("z-fabric-later", "vn-a", time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))
-		older := sequentialSubnet("a-nico-older", "vn-a", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
-		older.Spec.Consumer = "nico"
-		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(older).Build()
-		reconciler := &SubnetReconciler{Client: k8sClient, APIReader: k8sClient}
+	Context("with the NICo FNN member", func() {
+		var first, later *osacv1alpha1.Subnet
+		var reconciler *SubnetReconciler
 
-		result, err := reconciler.applySequentialProvisioningPolicy(context.Background(), current, plan)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.K8sTarget()).NotTo(BeNil())
-	})
+		BeforeEach(func() {
+			plan.FNNMember = &networkmanager.Manager{Name: "nico", Type: networkmanager.FNNMember}
+			first = sequentialSubnet("first", "vn-a", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+			later = sequentialSubnet("later", "vn-a", time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(first, later).Build()
+			reconciler = &SubnetReconciler{Client: cl, APIReader: cl}
+		})
 
-	It("does not assign CUDN to a VirtualNetwork with only NICo Subnets", func() {
-		current := sequentialSubnet("a-nico", "vn-a", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
-		current.Spec.Consumer = "nico"
-		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(current).Build()
-		reconciler := &SubnetReconciler{Client: k8sClient, APIReader: k8sClient}
+		It("automatically routes bare-metal prefixes to NICo and leaves the CUDN owner on Netris", func() {
+			bm, err := reconciler.applySequentialProvisioningPolicy(ctx, later, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bm.Targets).To(HaveLen(1))
+			Expect(bm.FabricTarget().Manager).To(Equal(*plan.FNNMember))
+			cleanup, stale, err := resolveK8sCleanupStrategy(later, bm, plan.K8sTarget())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cleanup).To(BeEmpty())
+			Expect(stale).To(BeNil())
+			vm, err := reconciler.applySequentialProvisioningPolicy(ctx, first, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vm.K8sTarget().Manager.Name).To(Equal("cudn_evpn"))
+			Expect(vm.FabricTarget().Manager.Name).To(Equal("netris"))
+		})
 
-		result, err := reconciler.applySequentialProvisioningPolicy(context.Background(), current, plan)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.K8sTarget()).To(BeNil())
-		Expect(result.FabricTarget()).NotTo(BeNil())
+		It("routes even the first prefix to NICo when Kubernetes provisioning is skipped", func() {
+			first.Annotations = map[string]string{osacSkipK8sManagerAnnotation: labelValueTrue}
+			result, err := reconciler.applySequentialProvisioningPolicy(ctx, first, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.K8sTarget()).To(BeNil())
+			Expect(result.FabricTarget().Manager.Name).To(Equal("nico"))
+		})
+
+		It("does not promote an existing NICo prefix to CUDN owner", func() {
+			first.Annotations = map[string]string{osacImplementationStrategyAnnotation: "nico"}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(first, later).Build()
+			reconciler = &SubnetReconciler{Client: cl, APIReader: cl}
+			bm, err := reconciler.applySequentialProvisioningPolicy(ctx, first, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bm.K8sTarget()).To(BeNil())
+			Expect(bm.FabricTarget().Manager.Name).To(Equal("nico"))
+			vm, err := reconciler.applySequentialProvisioningPolicy(ctx, later, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vm.K8sTarget()).NotTo(BeNil())
+		})
+
+		It("preserves an existing Netris prefix on upgrade", func() {
+			later.Annotations = map[string]string{osacImplementationStrategyAnnotation: "netris"}
+			result, err := reconciler.applySequentialProvisioningPolicy(ctx, later, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.FabricTarget().Manager.Name).To(Equal("netris"))
+		})
 	})
 
 	It("honors an explicit skip annotation over previous K8s target history", func() {

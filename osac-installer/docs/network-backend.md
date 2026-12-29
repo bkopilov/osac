@@ -117,7 +117,7 @@ targets. The NICo tenant client needs read access to the Site routing profile.
    site TOML alone does not change previously initialized database rows.
    OSAC never rewrites the NICo database or reallocates existing VPCs.
 3. Select the source of the VNI according to the NetworkClass.
-   * With Netris as fabric manager and a `consumer: nico` Subnet, reserve
+   * With Netris as fabric manager and `fnnMember: nico`, reserve
      the Netris L3 VNI range in the appropriate manual NICo pool. The
      Subnet uses the parent VirtualNetwork's `l3Vni` and fails if it is
      missing. A standalone mapping cannot override it.
@@ -134,6 +134,24 @@ default network and injects the map into the pilot credential.
 
 ```bash
 export NICO_BMAAS_VNI_BY_CIDR='{"10.182.0.0/24":39,"10.182.1.0/24":40}'
+```
+
+### Single-DPU bare-metal provisioning
+
+In the combined profile, create the VM Subnet first. The oldest eligible
+Subnet uses Netris and CUDN EVPN. Additional Subnets automatically use the
+NetworkClass FNN member for bare metal. A Subnet with the existing
+`osac.openshift.io/skip-k8s-manager: "true"` annotation goes directly to
+NICo even if it is first. Existing fabric prefixes retain their manager.
+With NICo as the sole fabric manager, every Subnet uses NICo.
+
+Create an ordinary Subnet and reference it in the BareMetalInstance network
+attachment. Each NICo FNN host has one DPU. The OSAC interface name identifies
+the offering's port. NICo chooses the DPU on the allocated host. The instance
+request contains exactly one physical interface using the Subnet's NICo prefix.
+
+```json
+{"interfaces": [{"vpcPrefixId": "<NICo VPC prefix ID>", "isPhysical": true}]}
 ```
 
 ### Install a numbered BGP underlay on Machine-a-Tron

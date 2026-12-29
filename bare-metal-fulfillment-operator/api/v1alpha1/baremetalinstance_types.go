@@ -66,19 +66,6 @@ type BareMetalNetworkAttachment struct {
 	// +kubebuilder:validation:XValidation:rule="self == true",message="primary must be true when specified"
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="primary is immutable"
 	Primary bool `json:"primary,omitempty"`
-
-	// Device is the NICo DPU that must program this attachment. The referenced
-	// Subnet may pin the same DPU; if both are set they must match.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="device is immutable"
-	Device string `json:"device,omitempty"`
-
-	// DeviceInstance is the zero-based NICo DPU instance on a multi-DPU host.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:validation:Maximum=0
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="deviceInstance is immutable"
-	DeviceInstance *int32 `json:"deviceInstance,omitempty"`
 }
 
 // BareMetalInstanceSpec defines the desired state of BareMetalInstance.

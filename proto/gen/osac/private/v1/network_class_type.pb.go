@@ -135,10 +135,8 @@ type NetworkClass struct {
 	// segment. For example: "cudn_localnet". If not set, the region does not support VM workloads. At least one of
 	// fabric_manager or k8s_manager must be set.
 	K8SManager *string `protobuf:"bytes,11,opt,name=k8s_manager,json=k8sManager,proto3,oneof" json:"k8s_manager,omitempty"`
-	// Identifier of the FNN member that programs DPU/HBN routing for a selected
-	// Subnet. This is an additional fabric participant, not a replacement for
-	// fabric_manager. It is used only when a Subnet explicitly sets spec.consumer
-	// to this manager name.
+	// Optional FNN member that programs DPU routing for bare-metal subnets.
+	// The fabric manager owns the VirtualNetwork and its shared L3 VNI.
 	FnnMember *string `protobuf:"bytes,13,opt,name=fnn_member,json=fnnMember,proto3,oneof" json:"fnn_member,omitempty"`
 	// Desired configuration for this network class.
 	Spec          *NetworkClassSpec `protobuf:"bytes,12,opt,name=spec,proto3" json:"spec,omitempty"`
@@ -412,10 +410,8 @@ type NetworkClass_builder struct {
 	// segment. For example: "cudn_localnet". If not set, the region does not support VM workloads. At least one of
 	// fabric_manager or k8s_manager must be set.
 	K8SManager *string
-	// Identifier of the FNN member that programs DPU/HBN routing for a selected
-	// Subnet. This is an additional fabric participant, not a replacement for
-	// fabric_manager. It is used only when a Subnet explicitly sets spec.consumer
-	// to this manager name.
+	// Optional FNN member that programs DPU routing for bare-metal subnets.
+	// The fabric manager owns the VirtualNetwork and its shared L3 VNI.
 	FnnMember *string
 	// Desired configuration for this network class.
 	Spec *NetworkClassSpec

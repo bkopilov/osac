@@ -22,7 +22,6 @@ import (
 
 // SubnetSpec defines the desired state of Subnet
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable after creation"
-// +kubebuilder:validation:XValidation:rule="has(self.consumer) == has(oldSelf.consumer) && (!has(self.consumer) || self.consumer == oldSelf.consumer) && has(self.dpu) == has(oldSelf.dpu) && (!has(self.dpu) || self.dpu == oldSelf.dpu) && has(self.deviceInstance) == has(oldSelf.deviceInstance) && (!has(self.deviceInstance) || self.deviceInstance == oldSelf.deviceInstance)",message="consumer, dpu, and deviceInstance are immutable"
 type SubnetSpec struct {
 	// VirtualNetwork is the ID of the parent VirtualNetwork
 	// +kubebuilder:validation:Required
@@ -46,26 +45,6 @@ type SubnetSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == ''",message="IPv6 and dual-stack networking are not supported"
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="ipv6Cidr is immutable"
 	IPv6CIDR string `json:"ipv6Cidr,omitempty"`
-
-	// Consumer selects the manager that realizes this CIDR. Empty keeps the
-	// parent NetworkClass's default Subnet dispatch. Currently "nico" is
-	// supported and selects the NetworkClass's configured FNN member.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Enum="";nico
-	Consumer string `json:"consumer,omitempty"`
-
-	// DPU is the NICo device that owns this prefix. Empty lets NICo select a DPU.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Type=string
-	DPU string `json:"dpu,omitempty"`
-
-	// DeviceInstance is the NICo DPU instance. Only the primary instance, 0,
-	// is currently supported.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:validation:Maximum=0
-	DeviceInstance *int32 `json:"deviceInstance,omitempty"`
 }
 
 // SubnetPhaseType is a valid value for .status.phase

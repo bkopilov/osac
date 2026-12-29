@@ -93,7 +93,9 @@
       loop: "{{ _cudn_owner_active_subnets }}"
       loop_control:
         label: "{{ item.metadata.name }}"
-      when: (item.metadata.annotations | default({})).get('osac.openshift.io/skip-k8s-manager', '') != 'true'
+      when: >-
+        (item.metadata.annotations | default({})).get('osac.openshift.io/skip-k8s-manager', '') != 'true' and
+        (item.metadata.annotations | default({})).get('osac.openshift.io/implementation-strategy', '') != 'nico'
 
     - name: Select oldest eligible Subnet as initial CUDN owner
       ansible.builtin.set_fact:

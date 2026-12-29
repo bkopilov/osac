@@ -123,31 +123,6 @@ var _ = Describe("buildSpec", func() {
 		Expect(spec.IPv4CIDR).To(BeEmpty())
 		Expect(spec.IPv6CIDR).To(BeEmpty())
 	})
-
-	It("Copies NICo placement fields", func() {
-		ipv4 := "10.0.1.0/24"
-		vnetID := "vnet-123"
-
-		task := &task{
-			subnet: privatev1.Subnet_builder{
-				Id: "subnet-test-nico",
-				Spec: privatev1.SubnetSpec_builder{
-					VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnetID}.Build(),
-					Ipv4Cidr:       &ipv4,
-					Consumer:       new("nico"),
-					Dpu:            new("MT43244 BlueField-3 integrated ConnectX-7 network controller"),
-					DeviceInstance: new(int32(0)),
-				}.Build(),
-			}.Build(),
-		}
-
-		spec := task.buildSpec()
-
-		Expect(spec.Consumer).To(Equal("nico"))
-		Expect(spec.DPU).To(Equal("MT43244 BlueField-3 integrated ConnectX-7 network controller"))
-		Expect(spec.DeviceInstance).NotTo(BeNil())
-		Expect(*spec.DeviceInstance).To(Equal(int32(0)))
-	})
 })
 
 // newSubnetCR creates a typed Subnet CR for use with the fake client.

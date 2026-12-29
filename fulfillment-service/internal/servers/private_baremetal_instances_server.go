@@ -357,9 +357,47 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		return
 	}
 	normalizeSoleBareMetalAttachmentPrimary(candidate.GetSpec().GetNetworkAttachments())
-	placementSubnet, hubReferences, err := s.resolveBareMetalNetworkAttachments(ctx, candidate, instanceType)
-	if err != nil {
-		return nil, err
+	var placementSubnet *privatev1.Subnet
+	hubReferences := make([]networkingHubReference, 0, len(candidate.GetSpec().GetNetworkAttachments())*2)
+	for i, attachment := range candidate.GetSpec().GetNetworkAttachments() {
+		source := fmt.Sprintf(" in spec.network_attachments[%d]", i)
+		subnet, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.subnetsDao, candidate.GetMetadata(), attachment.GetSubnet(), "subnet", grpccodes.InvalidArgument)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if err = validateResolvedSubnetReady(subnet, refKey(attachment.GetSubnet()), source); err != nil {
+			return
+		}
+		placementSubnet = subnet
+		hubReferences = append(hubReferences, networkingHubReference{
+			resourceType: "Subnet",
+			id:           subnet.GetId(),
+			hubID:        subnet.GetStatus().GetHub(),
+		})
+		for _, ref := range attachment.GetSecurityGroups() {
+			group, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.securityGroupsDao, candidate.GetMetadata(), ref, "security group", grpccodes.InvalidArgument)
+			if resolveErr != nil {
+				return nil, resolveErr
+			}
+			if err = validateResolvedSecurityGroup(group, refKey(ref), source, refKey(subnet.GetSpec().GetVirtualNetwork())); err != nil {
+				return
+			}
+			hubReferences = append(hubReferences, networkingHubReference{
+				resourceType: "SecurityGroup",
+				id:           group.GetId(),
+				hubID:        group.GetStatus().GetHub(),
+			})
+		}
+		// NICo attaches the physical interface when it allocates the Instance.
+		// The generic BMF fabric handoff applies to other inventory backends.
+		if refKey(candidate.GetSpec().GetTemplate()) != "osac.templates.nico_bm_host_provisioning" {
+			if subnet.GetStatus().GetNicoSiteId() != "" {
+				return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "this network requires a NICo hardware offering")
+			}
+			if err = validateBareMetalSubnetFabricManager(ctx, subnet, fmt.Sprintf("network_attachments[%d]", i), s.virtualNetworksDao, s.networkClassesDao, s.logger); err != nil {
+				return
+			}
+		}
 	}
 	if len(hubReferences) > 0 {
 		canonicalHubID, resolveErr := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
@@ -396,63 +434,6 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	}
 
 	return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "disk_image is mandatory")
-}
-
-func (s *PrivateBareMetalInstancesServer) resolveBareMetalNetworkAttachments(
-	ctx context.Context, candidate *privatev1.BareMetalInstance, instanceType *privatev1.BareMetalInstanceType,
-) (*privatev1.Subnet, []networkingHubReference, error) {
-	var placementSubnet *privatev1.Subnet
-	hubReferences := make([]networkingHubReference, 0, len(candidate.GetSpec().GetNetworkAttachments())*2)
-	for i, attachment := range candidate.GetSpec().GetNetworkAttachments() {
-		source := fmt.Sprintf(" in spec.network_attachments[%d]", i)
-		subnet, err := resolveAndCanonicalizeLockedReference(ctx, s.subnetsDao, candidate.GetMetadata(), attachment.GetSubnet(), "subnet", grpccodes.InvalidArgument)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err = validateResolvedSubnetReady(subnet, refKey(attachment.GetSubnet()), source); err != nil {
-			return nil, nil, err
-		}
-		if refKey(candidate.GetSpec().GetTemplate()) == "osac.templates.nico_bm_host_provisioning" {
-			if err = applyAndValidateNicoDPUAttachment(subnet, attachment, source); err != nil {
-				return nil, nil, err
-			}
-		} else if subnet.GetSpec().GetConsumer() == "nico" ||
-			attachment.GetDevice() != "" || attachment.HasDeviceInstance() {
-			return nil, nil, grpcstatus.Error(grpccodes.FailedPrecondition,
-				source+": NICo FNN Subnets and DPU selection require a NICo hardware offering")
-		}
-		placementSubnet = subnet
-		hubReferences = append(hubReferences, networkingHubReference{
-			resourceType: "Subnet",
-			id:           subnet.GetId(),
-			hubID:        subnet.GetStatus().GetHub(),
-		})
-		for _, ref := range attachment.GetSecurityGroups() {
-			group, err := resolveAndCanonicalizeLockedReference(ctx, s.securityGroupsDao, candidate.GetMetadata(), ref, "security group", grpccodes.InvalidArgument)
-			if err != nil {
-				return nil, nil, err
-			}
-			if err = validateResolvedSecurityGroup(group, refKey(ref), source, refKey(subnet.GetSpec().GetVirtualNetwork())); err != nil {
-				return nil, nil, err
-			}
-			hubReferences = append(hubReferences, networkingHubReference{
-				resourceType: "SecurityGroup",
-				id:           group.GetId(),
-				hubID:        group.GetStatus().GetHub(),
-			})
-		}
-		// NICo attaches the physical interface when it allocates the Instance.
-		// The generic BMF fabric handoff applies to other inventory backends.
-		if refKey(candidate.GetSpec().GetTemplate()) != "osac.templates.nico_bm_host_provisioning" {
-			if subnet.GetStatus().GetNicoSiteId() != "" {
-				return nil, nil, grpcstatus.Error(grpccodes.FailedPrecondition, "this network requires a NICo hardware offering")
-			}
-			if err = validateBareMetalSubnetFabricManager(ctx, subnet, fmt.Sprintf("network_attachments[%d]", i), s.virtualNetworksDao, s.networkClassesDao, s.logger); err != nil {
-				return nil, nil, err
-			}
-		}
-	}
-	return placementSubnet, hubReferences, nil
 }
 
 // pinNicoHardware binds a fabric-managed BMI to the offering's site and pool.
@@ -1061,15 +1042,6 @@ func compareNetworkAttachmentsImmutability(existing, updated []*privatev1.BareMe
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"cannot change network_attachments[%d].primary: primary is immutable after creation", i)
 		}
-		if existing[i].GetDevice() != updated[i].GetDevice() {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"cannot change network_attachments[%d].device: device is immutable after creation", i)
-		}
-		if existing[i].HasDeviceInstance() != updated[i].HasDeviceInstance() ||
-			existing[i].GetDeviceInstance() != updated[i].GetDeviceInstance() {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"cannot change network_attachments[%d].device_instance: device_instance is immutable after creation", i)
-		}
 		if err := validateImmutableSecurityGroups(
 			existing[i].GetSecurityGroups(),
 			updated[i].GetSecurityGroups(),
@@ -1116,44 +1088,6 @@ func validateBareMetalNetworkAttachmentStructure(source string, attachments []*p
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"%snetwork_attachments[%d]: primary: false is not supported; omit primary or set primary: true", prefix, i)
 		}
-		if a.GetDevice() == "" && a.HasDeviceInstance() {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"%snetwork_attachments[%d]: device_instance requires device", prefix, i)
-		}
-		if a.GetDevice() != "" && !a.HasDeviceInstance() {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"%snetwork_attachments[%d]: device requires device_instance", prefix, i)
-		}
-		if a.HasDeviceInstance() && a.GetDeviceInstance() != 0 {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"%snetwork_attachments[%d]: device_instance: only 0, the primary NICo device instance, is supported", prefix, i)
-		}
-	}
-	return nil
-}
-
-func applyAndValidateNicoDPUAttachment(
-	subnet *privatev1.Subnet, attachment *privatev1.BareMetalNetworkAttachment, source string,
-) error {
-	if subnet.GetSpec().GetDpu() != "" {
-		if attachment.GetDevice() != "" && attachment.GetDevice() != subnet.GetSpec().GetDpu() {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"%s: device '%s' does not match the Subnet DPU '%s'",
-				source, attachment.GetDevice(), subnet.GetSpec().GetDpu())
-		}
-		if attachment.GetDevice() == "" {
-			attachment.SetDevice(subnet.GetSpec().GetDpu())
-		}
-		if !attachment.HasDeviceInstance() {
-			attachment.SetDeviceInstance(subnet.GetSpec().GetDeviceInstance())
-		}
-	}
-	if attachment.GetDevice() != "" &&
-		subnet.GetSpec().GetDpu() != "" &&
-		(attachment.GetDevice() != subnet.GetSpec().GetDpu() ||
-			attachment.GetDeviceInstance() != subnet.GetSpec().GetDeviceInstance()) {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"%s: device and device_instance must match the Subnet DPU placement", source)
 	}
 	return nil
 }

@@ -16,7 +16,6 @@ package baremetalinstance
 import (
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -293,12 +292,11 @@ atomically during creation. Immutable after creation.
 const networkAttachmentFlagHelp = `
 _SPEC_ - Per-NIC network attachment. The value can be a plain subnet ID, or a
 comma-separated specification in the format
-{{ bt }}subnet=ID[,interface=NAME][,device=NICo-device-model][,device-instance=INDEX][,primary][,security-groups=ID,ID...]{{ bt }}.
+{{ bt }}subnet=ID[,interface=NAME][,primary][,security-groups=ID,ID...]{{ bt }}.
 The {{ bt }}interface{{ bt }} field maps a physical NIC from the bare metal
-instance type. The {{ bt }}device{{ bt }} and {{ bt }}device-instance{{ bt }}
-fields pin a NICo FNN attachment to a NICo device model and instance. The
-{{ bt }}device{{ bt }} value is not an OSAC DPU ID. The {{ bt }}primary{{ bt }}
-keyword (bare, no value) designates the default gateway.
+instance type. The {{ bt }}primary{{ bt }} keyword (bare, no value) designates
+the default gateway for multi-NIC instances. Can be specified multiple times
+to attach multiple NICs.
 `
 
 const setFlagHelp = `
@@ -359,10 +357,8 @@ func parseBareMetalNetworkAttachmentFlag(s string) (*publicv1.BareMetalNetworkAt
 	}
 
 	var subnet, iface string
-	var device string
-	var deviceInstance int
 	var primary bool
-	var subnetSeen, ifaceSeen, deviceSeen, deviceInstanceSeen bool
+	var subnetSeen, ifaceSeen bool
 
 	for _, fragment := range strings.Split(prefix, ",") {
 		fragment = strings.TrimSpace(fragment)
@@ -395,35 +391,13 @@ func parseBareMetalNetworkAttachmentFlag(s string) (*publicv1.BareMetalNetworkAt
 			}
 			iface = val
 			ifaceSeen = true
-		case "device":
-			if deviceSeen {
-				return nil, fmt.Errorf("device appears more than once in --network-attachment %q", prefix)
-			}
-			device = val
-			deviceSeen = true
-		case "device-instance":
-			if deviceInstanceSeen {
-				return nil, fmt.Errorf("device-instance appears more than once in --network-attachment %q", prefix)
-			}
-			parsedDeviceInstance, err := strconv.Atoi(val)
-			if err != nil || parsedDeviceInstance != 0 {
-				return nil, fmt.Errorf("invalid --network-attachment device-instance %q (expected 0; only the primary NICo device instance is supported)", val)
-			}
-			deviceInstance = parsedDeviceInstance
-			deviceInstanceSeen = true
 		default:
-			return nil, fmt.Errorf("unknown key %q in --network-attachment (use subnet, interface, device, device-instance, primary, or security-groups)", key)
+			return nil, fmt.Errorf("unknown key %q in --network-attachment (use subnet, interface, primary, or security-groups)", key)
 		}
 	}
 
 	if subnet == "" {
 		return nil, fmt.Errorf("--network-attachment must include a subnet or subnet=<id>")
-	}
-	if device == "" && deviceInstanceSeen {
-		return nil, fmt.Errorf("--network-attachment device-instance requires device")
-	}
-	if device != "" && !deviceInstanceSeen {
-		return nil, fmt.Errorf("--network-attachment device requires device-instance")
 	}
 
 	sgRefs := make([]*publicv1.SecurityGroupLocalReference, len(securityGroups))
@@ -437,10 +411,6 @@ func parseBareMetalNetworkAttachmentFlag(s string) (*publicv1.BareMetalNetworkAt
 	}
 	if iface != "" {
 		builder.Interface = &iface
-	}
-	if device != "" {
-		builder.Device = &device
-		builder.DeviceInstance = proto.Int32(int32(deviceInstance))
 	}
 	if primary {
 		builder.Primary = &primary

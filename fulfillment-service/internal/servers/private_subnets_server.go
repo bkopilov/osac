@@ -452,26 +452,6 @@ func (s *PrivateSubnetsServer) validateSubnet(ctx context.Context,
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.ipv6_cidr': IPv6 and dual-stack networking are not supported")
 	}
-	if spec.GetConsumer() != "" && spec.GetConsumer() != "nico" {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.consumer': only 'nico' is supported")
-	}
-	if spec.GetDpu() == "" && spec.HasDeviceInstance() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.device_instance': requires spec.dpu to be set")
-	}
-	if spec.GetDpu() != "" && !spec.HasDeviceInstance() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.dpu': requires spec.device_instance to be set")
-	}
-	if spec.HasDeviceInstance() && spec.GetDeviceInstance() != 0 {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.device_instance': only 0, the primary NICo device instance, is supported")
-	}
-	if spec.GetConsumer() != "nico" && (spec.GetDpu() != "" || spec.HasDeviceInstance()) {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"fields 'spec.dpu' and 'spec.device_instance': require spec.consumer to be 'nico'")
-	}
 
 	// SUB-VAL-11, SUB-VAL-14, SUB-VAL-15: Check immutable fields (only on Update).
 	// Run after rejecting non-empty legacy IPv6 values so every attempted IPv6 or dual-stack
@@ -573,18 +553,6 @@ func (s *PrivateSubnetsServer) validateVirtualNetworkReference(ctx context.Conte
 	}
 	if err := validateTenantMatch(subnetTenant, virtualNetwork, "VirtualNetwork", refKey(virtualNetworkID)); err != nil {
 		return err
-	}
-	if spec.GetConsumer() == "nico" {
-		networkClassKey := refKey(virtualNetwork.GetSpec().GetNetworkClass())
-		ncResponse, err := s.networkClassDao.Get().SetId(networkClassKey).Do(ctx)
-		if err != nil {
-			return ConvertDAOErrorToGRPC(err, "get", networkClassKey)
-		}
-		if ncResponse.GetObject().GetFnnMember() != "nico" {
-			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-				"parent VirtualNetwork '%s' uses NetworkClass '%s' without fnn_member 'nico'",
-				refKey(virtualNetworkID), networkClassKey)
-		}
 	}
 
 	// SUB-VAL-05: Check parent VirtualNetwork is READY
@@ -729,19 +697,7 @@ func validateImmutableFieldsSubnet(newSubnet *privatev1.Subnet, existingSubnet *
 			refKey(existingSpec.GetVirtualNetwork()), refKey(newSpec.GetVirtualNetwork()))
 	}
 
-	if newSpec.GetConsumer() != existingSpec.GetConsumer() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.consumer' is immutable")
-	}
-	if newSpec.GetDpu() != existingSpec.GetDpu() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.dpu' is immutable")
-	}
-	if newSpec.HasDeviceInstance() != existingSpec.HasDeviceInstance() ||
-		newSpec.GetDeviceInstance() != existingSpec.GetDeviceInstance() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.device_instance' is immutable")
-	}
+	// SUB-VAL-14, SUB-VAL-15: Preserve and check immutable CIDR fields.
 	for _, field := range []immutableCIDRField{
 		{
 			fieldName:       "spec.ipv4_cidr",

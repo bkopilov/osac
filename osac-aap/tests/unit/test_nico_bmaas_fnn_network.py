@@ -692,7 +692,8 @@ def test_deleting_the_last_prefix_removes_the_vpc():
     assert client.deletes == ["vpc-prefix", "vpc"]
 
 
-def test_deleting_the_last_prefix_keeps_the_vpc_for_an_active_sibling():
+@pytest.mark.parametrize("strategy,keep_vpc", [("nico", True), ("", True), ("netris", False)])
+def test_last_prefix_cleanup_considers_only_potential_nico_siblings(strategy, keep_vpc):
     client = FakeClient(params())
     parent = {
         "observedCidr": "10.182.1.0/24",
@@ -701,13 +702,13 @@ def test_deleting_the_last_prefix_keeps_the_vpc_for_an_active_sibling():
         "netrisOwned": True,
     }
     subnet = manager().reconcile(client, "Subnet", "present", {}, parent)
-    sibling = peer("sibling", "10.182.1.32/28", "2026-12-10T11:00:00Z", uid="sibling-uid")
+    sibling = peer("sibling", "10.182.1.32/28", "2026-12-10T11:00:00Z", uid="sibling-uid", strategy=strategy)
     sibling["spec"]["virtualNetwork"] = client.params["osac_virtual_network_id"]
 
     manager().reconcile(client, "Subnet", "absent", subnet, parent, peer_subnets=[sibling])
 
-    assert client.vpc is not None
-    assert client.deletes == ["vpc-prefix"]
+    assert (client.vpc is not None) == keep_vpc
+    assert client.deletes == (["vpc-prefix"] if keep_vpc else ["vpc-prefix", "vpc"])
 
 
 def test_subnet_delete_removes_an_empty_vpc_even_without_a_prefix():

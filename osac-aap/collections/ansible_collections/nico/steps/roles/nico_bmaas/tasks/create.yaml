@@ -163,8 +163,6 @@
         vpc_id: "{{ nico_bmaas_osac_subnet.resources[0].status.nico.vpcId if (nico_bmaas_fabric_managed | bool) else nico_bmaas_vpc_id }}"
         instance_type_id: "{{ nico_bmaas_instance_type_id }}"
         target_machine_id: "{{ nico_bmaas_target_machine_id }}"
-        target_device: "{{ nico_bmaas_target_device_id }}"
-        target_device_instance: "{{ nico_bmaas_target_device_instance }}"
         subnet_id: "{{ nico_bmaas_subnet_id }}"
         vpc_prefix_id: "{{ nico_bmaas_osac_subnet.resources[0].status.nico.vpcPrefixId if (nico_bmaas_fabric_managed | bool) else nico_bmaas_vpc_prefix_id }}"
         fnn_managed: "{{ (nico_bmaas_fabric_managed | bool) }}"

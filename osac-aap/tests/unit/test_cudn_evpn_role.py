@@ -851,6 +851,14 @@ def test_oldest_active_non_skipped_subnet_owns_cudn_and_ties_break_by_name() -> 
             "spec": {"virtualNetwork": "vnet-uuid-7"},
         },
         {
+            "metadata": {
+                "name": "older-dpu",
+                "creationTimestamp": "2024-01-01T00:00:00Z",
+                "annotations": {"osac.openshift.io/implementation-strategy": "nico"},
+            },
+            "spec": {"virtualNetwork": "vnet-uuid-7"},
+        },
+        {
             "metadata": {"name": "tie-z", "creationTimestamp": "2026-01-01T00:00:00Z"},
             "spec": {"virtualNetwork": "vnet-uuid-7"},
         },

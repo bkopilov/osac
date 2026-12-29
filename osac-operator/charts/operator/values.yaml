@@ -130,8 +130,8 @@ networkManagers:
   # eastWestEthernet publishes NetworkClass.capabilities.supports_east_west_ethernet;
   # the k8s manager need not advertise it. Set the corresponding
   # NetworkClass.spec.disable_capabilities field to true to suppress publication.
-  # FNN members are third-party BGP EVPN VTEPs. They are selected per Subnet by
-  # spec.consumer and do not replace the NetworkClass fabric_manager.
+  # The NetworkClass FNN member programs bare-metal prefixes on DPU VTEPs.
+  # The fabric manager retains ownership of the VirtualNetwork.
   fnnMembers:
     nico:
       enabled: false

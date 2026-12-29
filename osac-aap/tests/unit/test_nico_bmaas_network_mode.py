@@ -27,8 +27,6 @@ def params(mode="FLAT", **overrides):
         "flat_ipv4_cidr": "172.16.200.0/24" if mode == "FLAT" else "",
         "subnet_id": "subnet-id" if mode == "ETHERNET_VIRTUALIZER" else "",
         "vpc_prefix_id": "prefix-id" if mode == "FNN" else "",
-        "target_device": "",
-        "target_device_instance": -1,
         "operating_system_id": "os-id",
         "user_data": "",
         "ssh_public_key": "",
@@ -132,9 +130,12 @@ def test_flat_create_uses_auto_network_and_selects_the_bound_address():
     [("ETHERNET_VIRTUALIZER", "subnetId", "subnet-id"),
      ("FNN", "vpcPrefixId", "prefix-id")],
 )
-def test_dpu_modes_keep_an_explicit_physical_interface(mode, network_key, network_id):
+def test_dpu_modes_send_only_the_network_id_and_physical_flag(mode, network_key, network_id):
     client = FakeClient(params(mode), interfaces=[{
         network_key: network_id,
+        # NICo can return device metadata even though OSAC never selects a DPU.
+        "device": "provider-selected",
+        "deviceInstance": 0,
         "ipAddresses": ["198.51.100.20"],
     }])
 
@@ -142,38 +143,9 @@ def test_dpu_modes_keep_an_explicit_physical_interface(mode, network_key, networ
 
     assert result["ip_address"] == "198.51.100.20"
     assert client.posts[0]["interfaces"] == [{"isPhysical": True, network_key: network_id}]
-
-
-def test_targeted_fnn_create_pins_the_primary_nico_device_instance():
-    client = FakeClient(params(
-        "FNN",
-        target_device="MT43244 BlueField-3 integrated ConnectX-7 network controller",
-        target_device_instance=0,
-    ), interfaces=[{
-        "vpcPrefixId": "prefix-id",
-        "ipAddresses": ["198.51.100.20"],
-        "device": "MT43244 BlueField-3 integrated ConnectX-7 network controller",
-        "deviceInstance": 0,
-    }])
-
-    result = nico.ensure_present(client)
-
-    assert result["ip_address"] == "198.51.100.20"
-    assert client.posts[0]["interfaces"] == [{
-        "isPhysical": True,
-        "vpcPrefixId": "prefix-id",
-        "device": "MT43244 BlueField-3 integrated ConnectX-7 network controller",
-        "deviceInstance": 0,
-    }]
-
-
-def test_targeted_fnn_create_rejects_a_non_primary_nico_device_instance():
-    client = FakeClient(params("FNN", target_device="dpu-1", target_device_instance=1))
-
-    with pytest.raises(nico.NicoError, match="primary NICo device instance"):
-        nico.ensure_present(client)
-
-    assert client.posts == []
+    assert "autoNetwork" not in client.posts[0]
+    assert "device" not in client.posts[0]
+    assert "deviceInstance" not in client.posts[0]
 
 
 @pytest.mark.parametrize(
